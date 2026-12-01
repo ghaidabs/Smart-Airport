@@ -1,20 +1,3 @@
-"""Gestionnaire de portes (partie P4) : sémaphore compteur + mutex.
-
-* ``_free_gates`` (sémaphore compteur) : nombre de jetons = nombre de portes
-  libres. Il permet d'ATTENDRE une porte avec un délai maximal, sans boucle active.
-* ``_lock`` (mutex) : protège l'état des portes. Chercher la porte la plus proche
-  puis la marquer occupée est un « check-then-act » : sans verrou, deux threads
-  pourraient choisir la même porte.
-
-Le sémaphore compte, mais ne dit pas QUELLE porte est libre ; le mutex protège
-l'état, mais ne sait pas attendre. Il faut donc les deux.
-
-Invariant : (jetons du sémaphore) = (portes FREE) - (jetons en cours de prise)
-- ``_cancel``. ``_cancel`` compense le cas rare où une porte libre devient
-indisponible alors que son jeton vient d'être pris par un autre thread.
-
-Règle de conception : sections critiques courtes, aucune E/S ni réseau sous verrou.
-"""
 from __future__ import annotations
 
 import threading

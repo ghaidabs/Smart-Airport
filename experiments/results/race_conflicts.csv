@@ -1,0 +1,5 @@
+version,threads,essais,essais_avec_conflit,doubles_attributions,taux_conflit_pct
+sans_synchro,2,1000,998,998,99.8
+avec_synchro,2,1000,0,0,0.0
+sans_synchro,10,1000,1000,9000,100.0
+avec_synchro,10,1000,0,0,0.0

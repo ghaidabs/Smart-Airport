@@ -1,23 +1,3 @@
-"""Tampon d'événements borné producteur-consommateur (partie P4).
-
-Le thread réseau (producteur) dépose les messages reçus, les threads de
-tâches (consommateurs) les retirent.
-
-Primitives utilisées :
-    * ``_slots``  : sémaphore compteur = nombre de places LIBRES ;
-    * ``_items``  : sémaphore compteur = nombre de places OCCUPÉES ;
-    * ``_lock``   : mutex qui protège la file interne (``deque``).
-
-Les sémaphores gèrent l'attente sans boucle active ; le mutex garantit
-qu'un seul thread modifie la file à la fois.
-
-Politique de saturation (tampon plein) :
-    * message critique   -> remplace le plus ancien message NON critique ;
-    * message non critique -> attend au plus ``timeout`` puis est rejeté ;
-    * si tout le tampon est critique, un message critique attend aussi.
-
-Règle de conception : aucune entrée-sortie ni appel réseau sous verrou.
-"""
 from __future__ import annotations
 
 import threading
