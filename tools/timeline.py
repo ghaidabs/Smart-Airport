@@ -1,4 +1,4 @@
-"""Chronologie fusionnée des journaux et temps de bout en bout (P1).
+gi"""Chronologie fusionnée des journaux et temps de bout en bout (P1).
 
 Usage ::
 

@@ -182,6 +182,20 @@ Comme dans le guide, TU701 devient critique une fois les trois perturbations con
 l'IA. Les risques du guide (0,87 / 0,65 / 0,20) sont indicatifs : les niveaux de décision
 sont les mêmes, les valeurs viennent du modèle entraîné.
 
+### Vue 3D (démo)
+
+Avec les nœuds lancés, dans un autre terminal :
+
+```console
+$ python3 -m viz.server
+Visualisation : http://127.0.0.1:8765  (Ctrl+C pour arrêter)
+```
+
+Ouvrir <http://127.0.0.1:8765> : l'aéroport en 3D (avions, portes, bus, file de sûreté)
+et, au-dessus, les 4 nœuds avec chaque message TCP qui circule entre eux. Les boutons de
+la page lancent l'injecteur. La vue ne fait que lire `logs/*.csv` : elle montre ce que
+les nœuds font réellement. Détails : [viz/README.md](viz/README.md).
+
 ## 5. Tests
 
 ```console

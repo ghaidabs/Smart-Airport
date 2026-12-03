@@ -1,0 +1,81 @@
+# Vue 3D de l'aéroport et du système
+
+Page web en 3D (Three.js) qui rejoue en direct ce que font les 4 nœuds. Elle sert à la
+démo : le jury voit l'événement, les messages entre les nœuds, la décision et son effet
+sur l'aéroport, avec la latence mesurée.
+
+## Lancement
+
+```console
+$ ./run_all.sh                 # terminal 1 (Windows : .\run_all.ps1)
+$ python3 -m viz.server        # terminal 2
+Visualisation : http://127.0.0.1:8765  (Ctrl+C pour arrêter)
+```
+
+Ouvrir <http://127.0.0.1:8765> dans Chrome, Edge ou Firefox, puis cliquer sur
+**Scénario TU701** (ou lancer `python3 -m scenarios.inject tu701` dans un terminal).
+
+Options : `python3 -m viz.server --port 8090`, `--log-dir chemin/vers/logs`.
+
+Adresses utiles :
+
+| Adresse | Effet |
+| --- | --- |
+| `/?view=system` | Démarre sur la vue des nœuds (`overview`, `gates`, `system`, `security`, `follow`) |
+| `/?replay` | Rejoue les journaux existants au chargement, sans nœuds lancés |
+| `/?replay&view=gates` | Les deux à la fois |
+
+## Ce que montre la page
+
+**Scène 3D**
+
+- **Aéroport** : piste, voie de circulation, terminal, portes G03 à G20 (vert libre,
+  bleu occupée, rouge hors service), tour de contrôle, dépôt de 5 bus.
+- **Avions** : en attente au-dessus de la piste, ils atterrissent à leur première
+  décision et roulent vers leur porte ; un vol qui perd sa porte attend sur l'aire, puis
+  roule vers la nouvelle. L'étiquette donne retard, porte, risque et niveau.
+- **Bus et coupe-file** : les bus partent de la porte attribuée vers la porte de
+  correspondance G03 ; sans bus, les passagers marchent.
+- **Contrôle de sûreté** : la file (une figurine par passager, jusqu'à 200), les postes
+  ouverts (voyant vert) ; une alerte en ouvre un de plus.
+- **Système distribué** (au-dessus du terminal) : les 4 nœuds et l'injecteur. Chaque
+  message `SEND` des journaux devient une boule qui vole de l'émetteur au destinataire,
+  couleur selon le type (légende en bas). Un nœud arrêté devient gris.
+
+**Panneaux**
+
+- haut : heure simulée, état des 4 nœuds (test des ports 5001 à 5004), compteurs,
+  dernière latence de bout en bout ;
+- gauche : injecteur, vues, ralenti, rejeu, tâches T1 à T5 (P, D, activations observées) ;
+- droite : vols (risque et niveau), portes, bus, file de sûreté, fil des décisions avec
+  leur latence ;
+- bas : légende des messages et derniers messages.
+
+## Ralenti
+
+Une chaîne complète dure quelques millisecondes : trop vite pour l'œil. La page
+espace donc l'affichage des messages (curseur **Ralenti**, 120 ms par défaut). Les
+latences affichées sont les vraies, lues dans les journaux. Le ralenti se coupe tout seul
+si plus de 150 lignes attendent (surcharge ×2).
+
+## Fonctionnement
+
+```
+logs/*.csv ──► viz/server.py ──► /api/events ──► app.js ──► scene.js (Three.js)
+                     │                              │
+               test des ports                 boutons ──► /api/inject ──► scenarios.inject
+```
+
+- `server.py` (bibliothèque standard) suit les journaux en ne lisant que les octets
+  ajoutés ; si un fichier rétrécit (`run_all` vide les journaux), l'« époque » change et
+  la page repart de zéro. Il n'écoute que sur 127.0.0.1 et n'accepte que les commandes
+  de l'injecteur, avec des arguments alphanumériques.
+- `app.js` transforme chaque ligne en action (`SEND`, `FLIGHT_STATE`, `GATE_DOWN`,
+  `GATE_RESERVED`, `QUEUE_STATE`, `T1_DETECT`, `DECISION`, `SEND_FAIL`, `DROP`...).
+- `scene.js` construit le monde et l'anime ; aucune logique métier.
+- `static/vendor/` contient Three.js r170 : la page marche sans Internet.
+
+La vue ne modifie rien dans les nœuds. Si un nœud journalise un nouvel événement, il
+suffit d'ajouter un `case` dans `play()` de `app.js`.
+
+Tests : `python3 -m pytest tests/test_viz_server.py`.
