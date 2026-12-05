@@ -4,15 +4,15 @@
   100 personnes et publie l'attente vers le nœud Vols quand elle varie d'au moins 2 min ;
 - **T5 SecurityAlert** (sporadique, D = 50 ms) envoie ``SECURITY_ALERT`` au nœud Décision ;
 - ``QUEUE_UPDATE`` fixe la file, publie l'attente et évalue l'alerte sans attendre T2 ;
-- ``PAX_ACTION`` : bus de 25 places si l'action ``bus`` est demandée, temps de trajet
-  vers la porte de correspondance, puis ``PAX_DONE``.
+- ``PAX_ACTION`` : réserve atomiquement les bus demandés si disponibles, sinon marche ;
+  les bus sont libérés après le trajet simulé.
 
-À remplacer : le calcul des bus par ``BusPool`` (P4).
 """
 
 from __future__ import annotations
 
 import math
+import threading
 import time
 
 from common import config
@@ -20,6 +20,7 @@ from common.protocol import Message, MessageType as T
 from nodes.base_node import BaseNode
 from rt.monitors import QueueMonitor, SecurityAlert
 from rt.runtime import net_message
+from sync.bus_pool import BusPool
 
 BUS_CAPACITY = 25
 OPEN_LANES = 1
@@ -29,6 +30,7 @@ class PassengerNode(BaseNode):
     name = "passenger"
 
     def setup(self) -> None:
+        self.bus_pool = BusPool(config.N_BUSES)
         self.t5_events = self.rt.sporadic("T5", SecurityAlert(self.send, net_message))
         self.queue = QueueMonitor(self.raise_alert, message_factory=net_message,
                                   lanes=OPEN_LANES, seed=config.SEED,
@@ -63,8 +65,18 @@ class PassengerNode(BaseNode):
         p = msg.payload
         dist = config.gate_distance(p["gate"], p.get("connection_gate", "G03"))
         if "bus" in p["actions"]:
-            buses = min(config.N_BUSES, math.ceil(p["group_size"] / BUS_CAPACITY))
-            eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement dans le bus
+            requested = math.ceil(p["group_size"] / BUS_CAPACITY)
+            if self.bus_pool.reserve(requested):
+                buses = requested
+                eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement dans le bus
+                trip = threading.Timer(
+                    eta / config.SIM_MINUTES_PER_REAL_SECOND,
+                    self.bus_pool.release, args=(buses,))
+                trip.daemon = True
+                trip.start()
+            else:
+                buses = 0
+                eta = dist / config.WALK_SPEED_M_PER_MIN
         else:
             buses = 0
             eta = dist / config.WALK_SPEED_M_PER_MIN

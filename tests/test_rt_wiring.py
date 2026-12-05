@@ -1,7 +1,9 @@
 """Branchement des tâches T1, T2, T3, T4 et T5 dans les nœuds réels (P3)."""
 
 import csv
+import threading
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -135,6 +137,19 @@ def test_flight_node_accepts_unknown_synthetic_flight(flight_node):
     assert flight_node.table.get("TU801").delay_min == 25
 
 
+def test_flight_node_reserves_nearest_gate_to_connection_gate(flight_node):
+    record = replace(synthetic_flight("TU801"), connection_gate="G20")
+    flight_node.table.add(record)
+    for gate in ("G18", "G20"):
+        assert flight_node.gate_manager.release(gate)
+
+    flight_node.on_gate_request(Message(T.GATE_REQUEST, "decision", "flight",
+                                        {"flight": "TU801"}))
+
+    assert flight_node.replies[0][2] == {"flight": "TU801", "gate": "G20"}
+    assert flight_node.table.get("TU801").gate == "G20"
+
+
 def test_passenger_queue_update_feeds_ai_inputs_and_activates_t5(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LOG_DIR", tmp_path)
     node = PassengerNode(port=0)
@@ -148,6 +163,59 @@ def test_passenger_queue_update_feeds_ai_inputs_and_activates_t5(tmp_path, monke
     assert alert.type == T.SECURITY_ALERT and alert.payload["queue_len"] == 120
 
 
+def test_passenger_bus_action_reserves_full_group_and_releases_after_trip(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path)
+    scheduled = []
+
+    class DeferredTimer:
+        def __init__(self, delay, function, args=()):
+            self.delay, self.function, self.args = delay, function, args
+
+        def start(self):
+            scheduled.append(self)
+
+    monkeypatch.setattr(threading, "Timer", DeferredTimer)
+    node = PassengerNode(port=0)
+    node.setup()
+    replies = []
+    node.reply = lambda cause, t, dest, payload: replies.append((t, dest, payload))
+    msg = Message(T.PAX_ACTION, "decision", "passenger", {
+        "flight": "TU701", "group_size": 35, "gate": "G15",
+        "connection_gate": "G03", "actions": ["bus"],
+    })
+
+    node.on_pax_action(msg)
+
+    assert replies[0][2]["buses"] == 2
+    assert node.bus_pool.available == config.N_BUSES - 2
+    assert len(scheduled) == 1
+    scheduled[0].function(*scheduled[0].args)
+    assert node.bus_pool.available == config.N_BUSES
+    node.log.close()
+
+
+def test_passenger_walks_if_full_bus_request_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path)
+    node = PassengerNode(port=0)
+    node.setup()
+    assert node.bus_pool.reserve(config.N_BUSES)
+    replies = []
+    node.reply = lambda cause, t, dest, payload: replies.append((t, dest, payload))
+    msg = Message(T.PAX_ACTION, "decision", "passenger", {
+        "flight": "TU701", "group_size": 35, "gate": "G15",
+        "connection_gate": "G03", "actions": ["bus"],
+    })
+
+    node.on_pax_action(msg)
+
+    assert replies[0][2]["buses"] == 0
+    assert replies[0][2]["eta_min"] == round(
+        config.gate_distance("G15", "G03") / config.WALK_SPEED_M_PER_MIN, 1)
+    node.bus_pool.release(config.N_BUSES)
+    node.log.close()
+
+
 def test_decision_dispatch_records_t4_job(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LOG_DIR", tmp_path)
     node = DecisionNode(port=0)
@@ -159,6 +227,22 @@ def test_decision_dispatch_records_t4_job(tmp_path, monkeypatch):
     node.log.close()
     jobs = read_jobs(tmp_path / "rt")
     assert [(j.task, j.corr_id, j.error) for j in jobs] == [("T4", msg.corr_id, False)]
+
+
+def test_decision_dispatch_routes_security_alert_through_t4(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path)
+    node = DecisionNode(port=0)
+    node.setup()
+    node.broadcast = lambda *_: None
+    msg = Message(T.SECURITY_ALERT, "passenger", "decision", {"queue_len": 120}).stamp()
+
+    node.dispatch(msg)
+    node.rt.stop()
+    node.log.close()
+
+    jobs = read_jobs(tmp_path / "rt")
+    assert [(job.task, job.corr_id, job.error) for job in jobs] == [
+        ("T4", msg.corr_id, False)]
 
 
 def test_runtime_writes_jobs_outside_timeline_logs(tmp_path, monkeypatch):
