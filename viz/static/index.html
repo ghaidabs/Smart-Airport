@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Smart Airport — vue 3D</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {"imports": {
+      "three": "./vendor/three.module.min.js",
+      "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+    }}
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <header id="topbar" class="panel">
+    <div class="brand">
+      <span class="logo">✈</span>
+      <div>
+        <div class="title">AI Smart Airport</div>
+        <div class="subtitle">l'IA prédit, le système temps réel garantit</div>
+      </div>
+    </div>
+    <div class="clock">
+      <div class="label">Heure simulée</div>
+      <div id="simclock" class="value">--:--</div>
+    </div>
+    <div id="nodes" class="nodes"></div>
+    <div class="stats">
+      <div><span id="st-msg">0</span><label>messages</label></div>
+      <div><span id="st-dec">0</span><label>décisions</label></div>
+      <div><span id="st-lat">—</span><label>dernière latence</label></div>
+      <div><span id="st-err" class="ok">0</span><label>pertes / échecs</label></div>
+    </div>
+    <div id="mode" class="mode live">EN DIRECT</div>
+  </header>
+
+  <aside id="left" class="panel side">
+    <button id="film-btn" class="filmbtn">🎬 Film du scénario TU701</button>
+    <h2>Injecter un événement</h2>
+    <div class="btnrow">
+      <button data-cmd="tu701" class="primary">Scénario TU701</button>
+      <button data-cmd="demo_final">Démo finale</button>
+      <button data-cmd="overload_x2" class="warn">Surcharge ×2</button>
+    </div>
+    <form id="f-delay" class="inline">
+      <label>Retard</label>
+      <input name="flight" value="TU701" size="6" pattern="[A-Za-z0-9]+">
+      <input name="min" type="number" value="25" min="0" max="600">
+      <span>min</span>
+      <button>Envoyer</button>
+    </form>
+    <form id="f-gate" class="inline">
+      <label>Porte HS</label>
+      <select name="gate"></select>
+      <button>Envoyer</button>
+    </form>
+    <form id="f-queue" class="inline">
+      <label>File sécu</label>
+      <input name="n" type="number" value="150" min="0" max="2000">
+      <span>pers.</span>
+      <button>Envoyer</button>
+    </form>
+    <pre id="inject-out"></pre>
+
+    <h2>Vues</h2>
+    <div class="btnrow views">
+      <button data-view="overview">Générale</button>
+      <button data-view="gates">Portes</button>
+      <button data-view="system">Système</button>
+      <button data-view="security">Sécurité</button>
+      <button data-view="follow">Suivre TU701</button>
+    </div>
+
+    <h2>Lecture</h2>
+    <label class="slider">Ralenti des messages
+      <input id="slowmo" type="range" min="0" max="300" step="10" value="120">
+      <span id="slowmo-v">120 ms</span>
+    </label>
+    <div class="btnrow">
+      <button id="replay">Rejouer depuis le début</button>
+      <button id="labels">Étiquettes : oui</button>
+    </div>
+
+    <h2>Tâches temps réel</h2>
+    <table id="tasks" class="grid"></table>
+  </aside>
+
+  <aside id="right" class="panel side">
+    <h2>Vols</h2>
+    <table id="flights" class="grid"></table>
+
+    <h2>Ressources</h2>
+    <div id="resources"></div>
+
+    <h2>Décisions</h2>
+    <ul id="decisions" class="feed"></ul>
+  </aside>
+
+  <footer id="bottom" class="panel">
+    <div id="legend" class="legend"></div>
+    <ul id="ticker" class="ticker"></ul>
+  </footer>
+
+  <div id="film" class="hidden">
+    <div class="bar top"></div>
+    <div class="bar bottom"></div>
+    <div id="film-brand">✈ AI SMART AIRPORT · SCÉNARIO TU701</div>
+    <div id="film-ctrl"><button id="film-exit">Quitter le film (Échap)</button></div>
+    <div id="film-msg"></div>
+    <div id="film-cap" class="swap">
+      <div class="t"><span id="film-time"></span><span id="film-title"></span></div>
+      <div id="film-text"></div>
+    </div>
+    <div id="film-progress"><i></i></div>
+    <div id="film-end" class="hidden">
+      <h3>TU701 : ce que le système a décidé</h3>
+      <p>Latence de bout en bout mesurée dans les journaux (de l'événement à la décision).</p>
+      <table id="film-sum" class="grid"></table>
+      <div class="btnrow"><button id="film-again" class="primary">Revoir le film</button><button id="film-close">Retour à la vue interactive</button></div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+  <div id="loading">Chargement de la scène…</div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
