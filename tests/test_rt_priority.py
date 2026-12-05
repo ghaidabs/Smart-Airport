@@ -2,6 +2,7 @@
 
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,11 @@ from rt.tasks import TASKS_V0
 @pytest.fixture
 def scheduler(monkeypatch):
     calls = []
+    monkeypatch.setattr(os, "SCHED_FIFO", 1, raising=False)
+    monkeypatch.setattr(os, "SCHED_OTHER", 0, raising=False)
+    monkeypatch.setattr(os, "sched_param",
+                        lambda priority: SimpleNamespace(sched_priority=priority),
+                        raising=False)
     monkeypatch.setattr(os, "sched_setscheduler",
                         lambda pid, policy, param: calls.append((pid, policy,
                                                                  param.sched_priority)),

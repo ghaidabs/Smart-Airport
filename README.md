@@ -271,10 +271,10 @@ Deux identifiants suivent chaque message :
 | Réseau, injecteur, chronologie (P1) | **Branché** | — |
 | `RiskPredictor`, `policy.decide` (P2) | **Branché** | — |
 | T1, T2, T3, T5 et mesures (P3) | **Branché** | — |
-| Portes dans `flight` | Mock : porte actuelle, sinon première libre | `GateManager` (P4) |
-| Bus dans `passenger` | Mock : calcul sans réservation | `BusPool` (P4) |
-| Tampons des nœuds et des tâches | `queue.Queue` / `QueueEventSource` | `EventBuffer` (P4) |
-| T4 dans `decision` | FIFO mesurée, un seul thread | `SmartDispatcher` (P5) |
+| Portes dans `flight` | `GateManager`, réserve la porte libre la plus proche | Intégré (P4) |
+| Bus dans `passenger` | `BusPool`, réservation tout ou rien ; marche si indisponible | Intégré (P4) |
+| Tampons des nœuds et des tâches | `EventBuffer` borné | Intégré (P4) |
+| T4 dans `decision` | Exécution FIFO mesurée, un seul thread | `SmartDispatcher` (P5) reste à brancher |
 
 Pour remplacer un mock : modifier le handler du nœud, ou en enregistrer un nouveau
 dans `setup()`.
@@ -294,8 +294,8 @@ class AINode(BaseNode):
         self.reply(msg, T.RISK_RESULT, "decision", {"flight": "TU701", "risk": 0.87})
 ```
 
-Le tampon de réception est une `queue.Queue` ; l'`EventBuffer` de P4 la remplace par
-`BaseNode(inbox=EventBuffer(...))`. Une tâche se déclare dans `setup()` avec
+Le tampon de réception du `NodeServer` est un `EventBuffer` par défaut. Une tâche se
+déclare dans `setup()` avec
 `self.rt.periodic("T1", corps)` ou `self.rt.sporadic("T3", corps)` : `BaseNode` la démarre
 et l'arrête.
 
