@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import time
 
 from common import config
 from common.protocol import Message, MessageType as T
 from decision.policy import CRITICAL, decide as policy_decide
 from nodes.base_node import BaseNode
+from sched.smart_dispatcher import DispatchJob, SmartDispatcher
 
 GATE_DEADLINE_MS = 100
 #: Messages traités par T4 DecisionResource (FIFO en attendant le dispatcher de P5).
@@ -23,14 +25,33 @@ class DecisionNode(BaseNode):
     def setup(self) -> None:
         #: (corr_id, vol) -> contexte de la décision en cours
         self.pending: dict[tuple[str, str], dict] = {}
+        mode = os.environ.get("SA_DISPATCH_MODE", "FIXED").upper()
+        self.dispatcher = SmartDispatcher(mode=mode if mode in ("FIXED", "AI") else "FIXED")
         self.on(T.RISK_RESULT, self.on_risk)
         self.on(T.GATE_ASSIGNED, self.on_gate_assigned)
         self.on(T.PAX_DONE, self.on_pax_done)
         self.on(T.SECURITY_ALERT, self.on_security_alert)
 
+    def teardown(self) -> None:
+        self.dispatcher.shutdown()
+
     def dispatch(self, msg: Message) -> None:
         if msg.type in T4_MESSAGES:
-            self.rt.run_job("T4", msg, lambda: super(DecisionNode, self).dispatch(msg))
+            risk = msg.payload.get("risk")
+            band = 0 if msg.type == T.SECURITY_ALERT else 1
+            deadline = msg.payload.get("deadline_ns")
+            self.dispatcher.submit(DispatchJob(
+                name=msg.type,
+                event_type=msg.type,
+                action=lambda _job: self.rt.run_job(
+                    "T4", msg, lambda: super(DecisionNode, self).dispatch(msg)),
+                deadline=deadline,
+                risk=risk,
+                band=band,
+            ))
+            # Le dispatcher reste prioritaire, mais l'appelant attend la fin
+            # du job pour conserver le contrat synchrone historique de T4.
+            self.dispatcher.join()
         else:
             super().dispatch(msg)
 

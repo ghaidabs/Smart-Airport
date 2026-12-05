@@ -13,6 +13,18 @@ import sys
 
 LOGGER = logging.getLogger(__name__)
 RT_FIFO_ENV = "RT_FIFO"
+# Windows ne fournit pas ces constantes, mais les tests et les adaptateurs
+# peuvent simuler sched_setscheduler. Des valeurs POSIX stables permettent de
+# garder le même contrat sans prétendre activer FIFO sur Windows natif.
+if not hasattr(os, "SCHED_FIFO"):
+    os.SCHED_FIFO = 1  # type: ignore[attr-defined]
+if not hasattr(os, "SCHED_OTHER"):
+    os.SCHED_OTHER = 0  # type: ignore[attr-defined]
+if not hasattr(os, "sched_param"):
+    class _SchedParam:
+        def __init__(self, sched_priority: int) -> None:
+            self.sched_priority = sched_priority
+    os.sched_param = _SchedParam  # type: ignore[attr-defined]
 # Deadline monotonic. T1 et T4 ont D = 100 ms : T1, très court, passe devant.
 RT_PRIORITIES = {"T5": 80, "T1": 70, "T4": 60, "T3": 50, "T2": 40}
 # Le GIL ignore les priorités : on réduit l'attente d'une tâche prioritaire (5 ms par défaut).
