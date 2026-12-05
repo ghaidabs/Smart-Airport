@@ -33,6 +33,7 @@ const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI)) - M
 function makeLabel(lines, opts = {}) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
   sprite.renderOrder = 20;
+  sprite.layers.set(1);  // calque 1 : masquable par la caméra (plan sur le tableau du hall)
   sprite.center.set(0.5, 0);
   const base = { bg: 'rgba(10,16,30,0.82)', fg: '#e8f0ff', sub: 'rgba(215,225,250,0.8)', border: null, height: 2.6, size: 34 };
   sprite.userData.set = (ls, o = {}) => {
@@ -209,7 +210,7 @@ class Plane {
     if (this.state !== 'air' || this.landAt != null) return;
     if (this.world.instant) { this.state = 'ground'; this.snap(); return; }
     // Un atterrissage toutes les 2,2 s : l'avion continue son attente jusqu'à son tour.
-    const now = performance.now() / 1000;
+    const now = this.world.time;
     this.landAt = Math.max(now, this.world.nextLanding ?? 0);
     this.world.nextLanding = this.landAt + 2.2;
   }
@@ -269,7 +270,7 @@ class Plane {
   }
 
   update(dt, t) {
-    if (this.state === 'air' && this.landAt != null && performance.now() / 1000 >= this.landAt) this.startLanding();
+    if (this.state === 'air' && this.landAt != null && this.world.time >= this.landAt) this.startLanding();
     if (this.state === 'air') {
       this.angle += dt * 0.11;
       const a = this.angle;
@@ -293,6 +294,7 @@ export class World {
   constructor(canvas, cfg) {
     this.cfg = cfg;
     this.instant = false;
+    this.time = 0;  // secondes d'animation écoulées (cadence des atterrissages)
     this.toggleable = [];
     this.planes = new Map();
     this.holds = [];
@@ -311,19 +313,21 @@ export class World {
     this.scene.fog = new THREE.Fog(0x16203a, 380, 1100);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 5000);
     this.camera.position.set(0, 165, 178);
+    this.camera.layers.enable(1);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(8, 0, 2);
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minDistance = 12;
     this.controls.maxDistance = 700;
-    this.controls.addEventListener('start', () => { this.followName = null; this.tween = null; });
+    this.controls.addEventListener('start', () => { this.followName = null; this.tween = null; this.cineStop(); });
 
     this.buildSky();
     this.buildGround();
     this.buildTerminal();
     this.buildTower();
     this.buildSecurity();
+    this.buildHall();
     this.buildBuses();
     this.buildSystemLayer();
     this.reset();
@@ -517,6 +521,9 @@ export class World {
     const paxMat = new THREE.MeshLambertMaterial({ emissive: 0x3a3a3a });
     this.queueMesh = new THREE.InstancedMesh(pax, paxMat, 200);
     this.walkMesh = new THREE.InstancedMesh(pax, paxMat, 400);
+    // Le nombre d'instances change sans cesse : la sphère englobante calculée au premier
+    // affichage (file vide) faisait disparaître les passagers hors de la vue générale.
+    this.queueMesh.frustumCulled = this.walkMesh.frustumCulled = false;
     const palette = [0xe76f51, 0x2a9d8f, 0xe9c46a, 0x8ab4f8, 0xf4a261, 0xc77dff, 0xffffff, 0x90be6d];
     const col = new THREE.Color();
     for (let i = 0; i < 400; i++) {
@@ -531,6 +538,80 @@ export class World {
     this.queueLabel = makeLabel(['Contrôle de sûreté']);
     this.queueLabel.position.set(cx, 4, cz - 14);
     this.scene.add(this.queueLabel);
+  }
+
+  // Hall des arrivées (côté ville) : tableau d'affichage des vols, lu par le film.
+  buildHall() {
+    const cx = 6, cz = -33;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 24).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x454d60, roughness: 0.7 }));
+    floor.position.set(cx, 0.05, cz); floor.receiveShadow = true; this.scene.add(floor);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x7fc8ff, transparent: true, opacity: 0.16, roughness: 0.1 });
+    for (const x of [cx - 20, cx + 20]) { const w = new THREE.Mesh(new THREE.BoxGeometry(0.3, 5, 24), wallMat); w.position.set(x, 2.5, cz); this.scene.add(w); }
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(27.6, 14.4, 0.8), darkMat);
+    frame.position.set(cx, 10, -23.4); frame.castShadow = true; this.scene.add(frame);
+    for (const x of [cx - 9, cx + 9]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 3, 8), engineMat); p.position.set(x, 1.5, -23.4); this.scene.add(p); }
+    const canvas = document.createElement('canvas'); canvas.width = 1600; canvas.height = 800;
+    const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(26.4, 13.2), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    screen.rotation.y = Math.PI; screen.position.set(cx, 10, -23.85); this.scene.add(screen);
+    this.board = { ctx: canvas.getContext('2d'), tex, rows: [], clock: '', dirty: true, phase: -1, flashing: false };
+
+    // Voyageurs qui regardent le tableau.
+    const pax = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.42, 0.8, 3, 8), new THREE.MeshLambertMaterial({ emissive: 0x3a3a3a }), 22);
+    const palette = [0xe76f51, 0x2a9d8f, 0xe9c46a, 0x8ab4f8, 0xf4a261, 0xc77dff, 0xffffff, 0x90be6d];
+    let s = 3; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 22; i++) {
+      pax.setMatrixAt(i, new THREE.Matrix4().makeTranslation(cx - 16 + rnd() * 32, 0.85, -29 - rnd() * 12));
+      pax.setColorAt(i, new THREE.Color(palette[i % palette.length]));
+    }
+    pax.castShadow = true; this.scene.add(pax);
+    const lab = makeLabel(['Hall des arrivées'], { size: 28, height: 1.8 });
+    lab.position.set(cx, 18, -23.4); this.scene.add(lab); this.toggleable.push(lab);
+  }
+
+  /** Lignes du tableau : {flight, gate, gateBad, delay, conn, risk, level, status, color, flashUntil}. */
+  setBoard(rows, clock) {
+    this.board.rows = rows;
+    if (clock != null) this.board.clock = clock;
+    this.board.dirty = true;
+  }
+
+  drawBoard(now) {
+    const b = this.board, ctx = b.ctx, W = 1600;
+    const blinkOn = Math.floor(now / 400) % 2 === 0;
+    ctx.fillStyle = '#04060a'; ctx.fillRect(0, 0, W, 800);
+    ctx.fillStyle = '#0c1d3d'; ctx.fillRect(0, 0, W, 120);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd166'; ctx.font = '700 64px "Segoe UI", sans-serif'; ctx.fillText('ARRIVÉES', 40, 62);
+    ctx.fillStyle = '#8fb3ff'; ctx.font = '500 30px "Segoe UI", sans-serif'; ctx.fillText('Arrivals · correspondances', 380, 66);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#ffd166'; ctx.font = '700 64px Consolas, monospace'; ctx.fillText(b.clock || '--:--', W - 40, 62);
+    ctx.textAlign = 'left';
+    const cols = [40, 250, 430, 640, 930, 1120];
+    ctx.fillStyle = '#6f7f9f'; ctx.font = '600 28px "Segoe UI", sans-serif';
+    ['VOL', 'PORTE', 'RETARD', 'CORRESP.', 'RISQUE IA', 'STATUT'].forEach((h, i) => ctx.fillText(h, cols[i], 162));
+    b.rows.slice(0, 5).forEach((r, i) => {
+      const y = 200 + i * 120, mid = y + 54;
+      ctx.fillStyle = r.flashUntil > now && blinkOn ? 'rgba(255,176,32,0.3)' : i % 2 ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.06)';
+      ctx.fillRect(20, y, W - 40, 108);
+      ctx.font = '700 50px Consolas, monospace';
+      ctx.fillStyle = '#ffc53d'; ctx.fillText(r.flight, cols[0], mid);
+      ctx.fillStyle = r.gateBad ? '#ff5a6e' : '#ffc53d'; ctx.fillText(r.gate, cols[1], mid);
+      ctx.fillStyle = r.delay ? '#ffb020' : '#ffc53d'; ctx.fillText(r.delay ? `+${r.delay}` : '—', cols[2], mid);
+      ctx.font = '600 40px Consolas, monospace'; ctx.fillStyle = '#c9d6f5'; ctx.fillText(r.conn, cols[3], mid);
+      if (r.risk != null) {
+        const c = hex(LEVEL_COLORS[r.level] ?? 0x7d8aa8);
+        ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(cols[4], mid - 7, 70, 14);
+        ctx.fillStyle = c; ctx.fillRect(cols[4], mid - 7, 70 * Math.min(1, r.risk), 14);
+        ctx.font = '700 40px Consolas, monospace'; ctx.fillText(Number(r.risk).toFixed(2), cols[4] + 82, mid);
+      } else { ctx.fillStyle = '#56627c'; ctx.font = '700 40px Consolas, monospace'; ctx.fillText('—', cols[4], mid); }
+      // Statut : pastille colorée, police réduite si le texte est long.
+      let size = 32; ctx.font = `800 ${size}px "Segoe UI", sans-serif`;
+      while (ctx.measureText(r.status).width > 410 && size > 20) ctx.font = `800 ${--size}px "Segoe UI", sans-serif`;
+      ctx.fillStyle = hex(r.color); ctx.beginPath(); ctx.roundRect(cols[5] - 12, mid - 34, Math.min(450, ctx.measureText(r.status).width + 24), 68, 10); ctx.fill();
+      ctx.fillStyle = r.color === LEVEL_COLORS.CRITIQUE ? '#ffffff' : '#081018'; ctx.fillText(r.status, cols[5], mid + 1);
+    });
+    b.tex.needsUpdate = true;
   }
 
   buildBuses() {
@@ -740,8 +821,59 @@ export class World {
     for (const b of this.buses) b.label.visible = on && b.busy;
   }
 
+  // --- Caméra « film » : plans enchaînés par des mouvements continus ----------
+  /** Démarre un plan : la caméra rejoint le plan en ``dur`` secondes, puis le suit. */
+  shot(name, dur = 2.6) {
+    const spec = this.shotSpec(name); if (!spec) return;
+    this.tween = null; this.followName = null;
+    // prevNoLabels : en quittant le tableau, les étiquettes restent masquées le temps de s'en
+    // éloigner (elles sont dessinées par-dessus tout et traverseraient l'écran du tableau).
+    this.cam = { spec, dur, t: 0, age: 0, from: [this.camera.position.clone(), this.controls.target.clone()], sp: null, st: null, prevNoLabels: !!this.cam?.spec.noLabels };
+  }
+  cineStop() { this.cam = null; this.camera.layers.enable(1); }
+
+  shotSpec(name) {
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const [kind, arg] = name.split(':');
+    switch (kind) {
+      case 'intro': return { pos: (a) => { const k = 0.35 + a * 0.05; return V(Math.sin(k) * 235, 105, Math.cos(k) * 235); }, target: () => V(10, 0, 0) };
+      case 'finale': return { pos: (a) => { const k = 0.15 + a * 0.035; return V(Math.sin(k) * 250, 140, Math.cos(k) * 250); }, target: () => V(0, 8, -10) };
+      case 'overview': return { pos: V(0, 150, 170), target: V(8, 0, 2), drift: V(-1.5, 0, 0) };
+      case 'board': return { pos: V(6, 8.5, -52), target: V(6, 9.8, -24), drift: V(0, 0, 0.55), noLabels: true };
+      case 'system': return { pos: V(0, 94, 36), target: V(0, 54, -80), drift: V(0.5, 0, 0) };
+      case 'security': return { pos: V(-14, 34, 2), target: V(-40, 0, -33), drift: V(-0.4, 0, 0) };
+      case 'gate': { const x = this.gateX(arg); return { pos: V(x + 30, 26, 66), target: V(x + 18, 1, 14), drift: V(0.5, 0, 0) }; }
+      case 'follow': return { pos: () => this.planePos(arg).add(V(30, 20, 44)), target: () => this.planePos(arg) };
+      case 'buses': return { pos: () => this.busFocus().add(V(4, 34, 46)), target: () => this.busFocus() };
+    }
+    return null;
+  }
+  planePos(name) { return (this.planes.get(name)?.group.position ?? new THREE.Vector3()).clone(); }
+  busFocus() {
+    const busy = this.buses.filter((b) => b.busy);
+    if (!busy.length) return new THREE.Vector3(this.gateX('G03'), 0, 14);
+    return busy.reduce((acc, b) => acc.add(b.group.position), new THREE.Vector3()).multiplyScalar(1 / busy.length);
+  }
+
+  stepCine(dt) {
+    const c = this.cam, s = c.spec;
+    c.age += dt; c.t = Math.min(1, c.t + dt / c.dur);
+    const P = typeof s.pos === 'function' ? s.pos(c.age) : s.pos.clone().addScaledVector(s.drift ?? new THREE.Vector3(), c.age);
+    const T = typeof s.target === 'function' ? s.target(c.age) : s.target.clone();
+    // Lissage : une cible mobile (avion, bus) ne donne pas d'à-coups.
+    c.sp = c.sp ? c.sp.lerp(P, Math.min(1, dt * 2.5)) : P;
+    c.st = c.st ? c.st.lerp(T, Math.min(1, dt * 2.5)) : T;
+    const e = c.t < 0.5 ? 4 * c.t ** 3 : 1 - (-2 * c.t + 2) ** 3 / 2;
+    this.camera.position.lerpVectors(c.from[0], c.sp, e);
+    // Trajectoire en arc : la caméra passe au-dessus des bâtiments entre deux plans.
+    this.camera.position.y += Math.sin(Math.PI * e) * Math.min(45, c.from[0].distanceTo(c.sp) * 0.18);
+    this.controls.target.lerpVectors(c.from[1], c.st, e);
+    if ((s.noLabels && c.t > 0.55) || (c.prevNoLabels && c.t < 0.5)) this.camera.layers.disable(1); else this.camera.layers.enable(1);
+  }
+
   setView(name, instant = false) {
     this.followName = null;
+    this.cineStop();
     const views = {
       overview: [[0, 165, 178], [8, 0, 2]],
       gates: [[50, 36, 72], [30, 2, 6]],
@@ -771,6 +903,7 @@ export class World {
 
   step() {
     const dt = Math.min(this.clock.getDelta(), 0.25), t = this.clock.elapsedTime;
+    this.time += dt;
     this.onFrame?.(performance.now());
 
     for (const p of this.planes.values()) p.update(dt, t);
@@ -830,8 +963,16 @@ export class World {
     this.approach.forEach((a, i) => a.scale.setScalar(Math.floor(t * 10) % 10 === 9 - i ? 2.2 : 0.8));
     this.towerLight.visible = Math.sin(t * 3) > 0;
 
+    // Tableau du hall : redessiné s'il change, et deux fois par seconde s'il clignote.
+    const now = performance.now(), b = this.board;
+    const flashing = b.rows.some((r) => r.flashUntil > now), phase = Math.floor(now / 400);
+    if (b.dirty || (flashing && phase !== b.phase) || (b.flashing && !flashing)) { this.drawBoard(now); b.dirty = false; b.phase = phase; }
+    b.flashing = flashing;
+
     // Caméra.
-    if (this.tween) {
+    if (this.cam) {
+      this.stepCine(dt);
+    } else if (this.tween) {
       this.tween.t = Math.min(1, this.tween.t + dt / 1.4);
       const e = 1 - Math.pow(1 - this.tween.t, 3);
       this.camera.position.lerpVectors(this.tween.from[0], this.tween.to[0], e);

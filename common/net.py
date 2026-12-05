@@ -31,6 +31,7 @@ from typing import Any, Protocol
 from common import config
 from common.logger import CsvLogger
 from common.protocol import Message, ProtocolError, read_message
+from sync.event_buffer import EventBuffer
 
 
 class Inbox(Protocol):
@@ -72,12 +73,12 @@ class NodeServer:
 
         :param name: nom du nœud (``flight``, ``ai``...), qui donne le port par défaut.
         :param logger: journal CSV du nœud (lignes ``RECV``, ``DROP``...).
-        :param inbox: tampon de réception ; une ``queue.Queue`` si absent.
+        :param inbox: tampon de réception ; un ``EventBuffer`` si absent.
         :param port: port explicite ; ``0`` laisse l'OS choisir (utilisé par les tests).
         """
         self.name = name
         self.log = logger
-        self.inbox: Inbox = inbox if inbox is not None else queue.Queue()
+        self.inbox: Inbox = inbox if inbox is not None else EventBuffer()
         self._host = host or config.HOST
         self._port = config.PORTS[name] if port is None else port
         self._sock: socket.socket | None = None          # socket d'écoute
@@ -181,9 +182,14 @@ class NodeServer:
                 if msg is None:
                     break  # le pair a fermé proprement la connexion
                 self.log.log("RECV", msg.corr_id, msg.short())
-                # queue.Queue.put renvoie None ; l'EventBuffer de P4 renvoie False
-                # quand il rejette un message (tampon plein, politique de rejet).
-                if self.inbox.put(msg) is False:
+                # timeout=0 : ce thread ne doit jamais attendre une place, sinon il cesse de
+                # lire la socket et l'émetteur est bloqué à son tour. L'EventBuffer renvoie
+                # False quand il rejette (tampon plein) ; queue.Queue lève queue.Full.
+                try:
+                    accepted = self.inbox.put(msg, timeout=0)
+                except queue.Full:
+                    accepted = False
+                if accepted is False:
                     self.log.log("DROP", msg.corr_id, msg.short())
         finally:
             with self._conns_lock:

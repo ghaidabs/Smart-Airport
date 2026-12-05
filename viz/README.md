@@ -24,6 +24,29 @@ Adresses utiles :
 | `/?view=system` | Démarre sur la vue des nœuds (`overview`, `gates`, `system`, `security`, `follow`) |
 | `/?replay` | Rejoue les journaux existants au chargement, sans nœuds lancés |
 | `/?replay&view=gates` | Les deux à la fois |
+| `/?film` | Lance le film du scénario TU701 au chargement |
+
+## Film du scénario TU701
+
+Bouton **🎬 Film du scénario TU701** (ou `/?film`) : le scénario est raconté comme un film,
+plan par plan, avec des mouvements de caméra continus et un sous-titre à chaque étape.
+
+1. tableau des arrivées du hall : TU701 passe en « RETARDÉ +20 MIN » ;
+2. couche système : T1 envoie RISK_REQUEST, l'IA (T3) prédit, la Décision (T4) répond SURVEILLE ;
+3. dehors : TU701 atterrit et roule vers G12, puis G12 tombe en panne et l'avion recule ;
+4. contrôle de sûreté : la file monte à 120, T5 alerte, un 2e poste ouvre ;
+5. nouvelle prédiction CRITIQUE, porte G15 réservée, 2 bus demandés ;
+6. TU701 roule vers G15, les bus emmènent les passagers à G03, le tableau affiche la nouvelle
+   porte ; bilan des décisions avec leurs latences.
+
+- **Nœuds lancés** : le film injecte `tu701` dans les vrais nœuds, attend la décision finale
+  dans les journaux (quelques secondes, pendant le plan d'ouverture), puis rejoue ce passage.
+  Pour partir d'un aéroport « normal », relancer `run_all` avant (sinon G12 est déjà HS).
+- **Nœuds arrêtés** : relecture du dernier scénario présent dans `logs/`.
+- Durée : environ 2 min. **Échap** pour quitter (le reste est appliqué sans animation).
+- Seul l'affichage est ralenti : latences, risques et portes viennent des journaux. Sous
+  Windows, des lignes ont parfois le même horodatage (horloge à ~1 ms) : le film les remet
+  dans l'ordre de causalité (`PAX_ACTION` avant `PAX_DONE`...).
 
 ## Ce que montre la page
 

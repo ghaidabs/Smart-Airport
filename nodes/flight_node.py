@@ -6,10 +6,10 @@ Les handlers mettent à jour l'état, puis **T1 FlightMonitor** le lit toutes le
 - ``FLIGHT_DELAY`` : met à jour le retard ;
 - ``GATE_UNAVAILABLE`` : marque la porte indisponible, le vol qui l'occupait la perd ;
 - ``QUEUE_UPDATE`` : met à jour l'attente sécurité, entrée du modèle IA ;
-- ``GATE_REQUEST`` : garde la porte actuelle si elle est utilisable, sinon prend la
-  première porte libre (mock, sans tenir compte de ``near_gate``).
+- ``GATE_REQUEST`` : garde la porte actuelle si le vol en a une, sinon réserve la porte
+  libre la plus proche de sa porte de correspondance (``GateManager.reserve``).
 
-Seul le thread principal touche ``self.gates``. À remplacer : ``GateManager.reserve`` (P4).
+Les réservations et états de portes sont protégés par ``GateManager`` (P4).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from dataclasses import asdict, replace
 from common import config
 from common.protocol import Message, MessageType as T
 from nodes.base_node import BaseNode
+from sync.gate_manager import GateManager, UNAVAILABLE
 from rt.monitors import FlightMonitor, FlightRecord, FlightTable, reference_flights
 from rt.runtime import net_message
 
@@ -40,11 +41,9 @@ class FlightNode(BaseNode):
         self.table = FlightTable([
             replace(record, security_wait_min=config.DEFAULT_SECURITY_WAIT_MIN)
             for record in reference_flights()])
-        #: porte -> vol qui l'occupe, None (libre) ou DOWN (indisponible)
-        self.gates: dict[str, str | None] = {g: None for g in config.GATES}
-        for record in self.table.snapshot():
-            if record.gate in self.gates:
-                self.gates[record.gate] = record.flight
+        occupied = {record.gate: record.flight for record in self.table.snapshot()
+                    if record.gate in config.GATES}
+        self.gate_manager = GateManager(occupied=occupied)
         self.on(T.FLIGHT_DELAY, self.on_delay)
         self.on(T.GATE_UNAVAILABLE, self.on_gate_unavailable)
         self.on(T.QUEUE_UPDATE, self.on_queue_update)
@@ -63,10 +62,9 @@ class FlightNode(BaseNode):
 
     def on_gate_unavailable(self, msg: Message) -> None:
         gate = msg.payload["gate"]
-        holder = self.gates.get(gate)
-        self.gates[gate] = DOWN
+        holder = self.gate_manager.set_unavailable(gate)
         self.log.log("GATE_DOWN", msg.corr_id, {"gate": gate, "flight": holder})
-        if holder not in (None, DOWN):
+        if holder is not None:
             # La distance reste celle de l'ancienne porte jusqu'à la réaffectation.
             self.table.set_gate(holder, None, msg.corr_id, t0_ns=msg.payload.get("t0_ns"))
 
@@ -81,13 +79,15 @@ class FlightNode(BaseNode):
         record = self.table.get(name)
         gate = None
         if record is not None:
-            gate = record.gate if record.gate in self.gates else None
+            gate = record.gate
             if gate is None:
-                gate = next((g for g in config.GATES if self.gates[g] is None), None)
+                near_gate = record.connection_gate
+                # timeout=0 : ce handler tourne dans le thread principal du nœud (D = 100 ms
+                # pour GATE_REQUEST) ; sans porte libre on répond tout de suite « aucune ».
+                gate = self.gate_manager.reserve(name, near_gate, timeout=0)
                 if gate is not None:
-                    self.gates[gate] = name
                     self.table.assign_gate(name, gate,
-                                           config.gate_distance(gate, record.connection_gate))
+                                           config.gate_distance(gate, near_gate))
         self.log.log("GATE_RESERVED", msg.corr_id, {"flight": name, "gate": gate})
         self.reply(msg, T.GATE_ASSIGNED, "decision", {"flight": name, "gate": gate})
 
@@ -98,6 +98,12 @@ class FlightNode(BaseNode):
             "flights": len(msg.payload["flights"]),
             "merged_corr_ids": msg.payload.get("merged_corr_ids", [])})
         self.send(dest, msg)
+
+    @property
+    def gates(self) -> dict[str, str | None]:
+        """Compatibility view of gate occupancy for diagnostics."""
+        return {gate: (DOWN if state["state"] == UNAVAILABLE else state["flight"])
+                for gate, state in self.gate_manager.snapshot().items()}
 
 
 if __name__ == "__main__":

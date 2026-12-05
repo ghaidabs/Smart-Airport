@@ -18,11 +18,12 @@ from common.logger import CsvLogger
 from common.protocol import Message
 from rt.metrics import NS_PER_MS, JobRecord, MetricsCollector
 from rt.periodic import PeriodicTask
-from rt.sporadic import QueueEventSource, SporadicTask
+from rt.sporadic import SporadicTask
 from rt.system import apply_task_priority
 from rt.tasks import TaskSpec, get_task, load_task_table
+from sync.event_buffer import EventBuffer
 
-EVENT_BUFFER_SIZE = 256  # Remplacé par l'EventBuffer de P4 lors de son branchement.
+EVENT_BUFFER_SIZE = 256  # capacité du tampon d'événements de chaque tâche sporadique
 
 
 def rt_log_dir() -> Path:
@@ -79,10 +80,14 @@ class NodeRuntime:
         self._tasks.append(task)
         return task
 
-    def sporadic(self, task_id: str, body: Callable[[Any], None]) -> QueueEventSource:
-        """Déclare une tâche sporadique et renvoie son tampon d'événements."""
+    def sporadic(self, task_id: str, body: Callable[[Any], None]) -> EventBuffer:
+        """Déclare une tâche sporadique et renvoie son tampon d'événements.
+
+        Tampon plein : l'``EventBuffer`` rejette d'abord les messages non critiques
+        (``put`` renvoie False si rien n'a pu être déposé).
+        """
         spec = self._spec(task_id)
-        source = QueueEventSource(EVENT_BUFFER_SIZE)
+        source = EventBuffer(EVENT_BUFFER_SIZE)
         self._tasks.append(SporadicTask(task_id, spec.period_ms, spec.deadline_ms,
                                         self._guarded(task_id, body), source,
                                         metrics=self.metrics))
