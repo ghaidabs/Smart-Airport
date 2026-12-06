@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 from common import config
@@ -25,6 +26,7 @@ class DecisionNode(BaseNode):
     def setup(self) -> None:
         #: (corr_id, vol) -> contexte de la décision en cours
         self.pending: dict[tuple[str, str], dict] = {}
+        self._decision_lock = threading.Lock()
         mode = os.environ.get("SA_DISPATCH_MODE", "FIXED").upper()
         self.dispatcher = SmartDispatcher(mode=mode if mode in ("FIXED", "AI") else "FIXED")
         self.on(T.RISK_RESULT, self.on_risk)
@@ -39,19 +41,22 @@ class DecisionNode(BaseNode):
         if msg.type in T4_MESSAGES:
             risk = msg.payload.get("risk")
             band = 0 if msg.type == T.SECURITY_ALERT else 1
-            deadline = msg.payload.get("deadline_ns")
+            deadline = msg.payload.get("deadline_ns", time.time_ns() + GATE_DEADLINE_MS * 1_000_000)
+            def run(_job) -> None:
+                with self._decision_lock:
+                    self.rt.run_job("T4", msg,
+                                    lambda: super(DecisionNode, self).dispatch(msg))
+            if not self.rt._started:
+                run(None)
+                return
             self.dispatcher.submit(DispatchJob(
                 name=msg.type,
                 event_type=msg.type,
-                action=lambda _job: self.rt.run_job(
-                    "T4", msg, lambda: super(DecisionNode, self).dispatch(msg)),
+                action=run,
                 deadline=deadline,
                 risk=risk,
                 band=band,
             ))
-            # Le dispatcher reste prioritaire, mais l'appelant attend la fin
-            # du job pour conserver le contrat synchrone historique de T4.
-            self.dispatcher.join()
         else:
             super().dispatch(msg)
 
@@ -68,10 +73,11 @@ class DecisionNode(BaseNode):
             ctx = p.get("context", {})
             self.pending[(msg.corr_id, flight)] = {
                 "risk": risk, "n_connecting": p.get("features", {}).get("n_connecting", 0),
-                "connection_gate": ctx.get("connection_gate", "G03")}
+                "connection_gate": ctx.get("connection_gate", "G03"),
+                "deadline_ns": time.time_ns() + GATE_DEADLINE_MS * 1_000_000}
             self.reply(msg, T.GATE_REQUEST, "flight", {
                 "flight": flight, "near_gate": ctx.get("connection_gate"),
-                "deadline_ns": time.time_ns() + GATE_DEADLINE_MS * 1_000_000})
+                "deadline_ns": self.pending[(msg.corr_id, flight)]["deadline_ns"]})
         else:  # SURVEILLE ou AUCUNE
             self.decide(msg, {"flight": flight, "level": policy["level"], "risk": risk,
                               "actions": policy["actions"]})
@@ -102,8 +108,9 @@ class DecisionNode(BaseNode):
             self.log.log("UNEXPECTED", msg.corr_id, msg.short())
             return
         self.decide(msg, {"flight": flight, "level": "CRITIQUE", "risk": ctx["risk"],
-                          "gate": ctx["gate"], "actions": ctx["actions"],
-                          "buses": msg.payload["buses"], "eta_min": msg.payload["eta_min"]})
+                          "gate": ctx["gate"], "buses": msg.payload["buses"],
+                          "eta_min": msg.payload["eta_min"],
+                          "actions": msg.payload.get("actions", ctx["actions"])})
 
     def on_security_alert(self, msg: Message) -> None:
         self.decide(msg, {"flight": None, "level": "CRITIQUE",
