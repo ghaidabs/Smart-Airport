@@ -65,23 +65,23 @@ class PassengerNode(BaseNode):
         p = msg.payload
         dist = config.gate_distance(p["gate"], p.get("connection_gate", "G03"))
         if "bus" in p["actions"]:
-            requested = math.ceil(p["group_size"] / BUS_CAPACITY)
-            if self.bus_pool.reserve(requested):
-                buses = requested
-                eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement dans le bus
-                trip = threading.Timer(
-                    eta / config.SIM_MINUTES_PER_REAL_SECOND,
-                    self.bus_pool.release, args=(buses,))
-                trip.daemon = True
-                trip.start()
+            buses = min(config.N_BUSES, math.ceil(p["group_size"] / BUS_CAPACITY))
+            if buses:
+                eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement
             else:
-                buses = 0
+                # Aucun bus disponible : l'action réellement exécutée est la marche.
                 eta = dist / config.WALK_SPEED_M_PER_MIN
         else:
             buses = 0
             eta = dist / config.WALK_SPEED_M_PER_MIN
+        actions = list(p["actions"])
+        if buses == 0 and "bus" in actions:
+            actions.remove("bus")
+            if "walk" not in actions:
+                actions.append("walk")
         self.reply(msg, T.PAX_DONE, "decision",
-                   {"flight": p["flight"], "buses": buses, "eta_min": round(eta, 1)})
+                   {"flight": p["flight"], "buses": buses,
+                    "eta_min": round(eta, 1), "actions": actions})
 
 
 if __name__ == "__main__":
