@@ -14,7 +14,7 @@ export const MSG_COLORS = {
   FLIGHT_DELAY: 0xffb020, GATE_UNAVAILABLE: 0xff5a5a, QUEUE_UPDATE: 0xb388ff,
   RISK_REQUEST: 0x36c5f0, RISK_RESULT: 0x2ee6a6, GATE_REQUEST: 0xffd166,
   GATE_ASSIGNED: 0xf4a261, PAX_ACTION: 0xff7ab6, PAX_DONE: 0xc77dff,
-  SECURITY_ALERT: 0xff2d55, DECISION: 0xffffff, PING: 0x888888, PONG: 0x888888,
+  SECURITY_ALERT: 0xff2d55, DECISION: 0x1d3557, PING: 0x888888, PONG: 0x888888,
 };
 export const LEVEL_COLORS = { CRITIQUE: 0xff3b5c, SURVEILLE: 0xffb020, AUCUNE: 0x2ee6a6 };
 export const NODE_INFO = {
@@ -310,7 +310,7 @@ export class World {
     r.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0x16203a, 380, 1100);
+    this.scene.fog = new THREE.Fog(0xd6e6f5, 420, 1300);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 5000);
     this.camera.position.set(0, 165, 178);
     this.camera.layers.enable(1);
@@ -344,29 +344,21 @@ export class World {
   buildSky() {
     const sky = new THREE.Mesh(new THREE.SphereGeometry(2500, 32, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(0x02040c) }, mid: { value: new THREE.Color(0x0d1a3a) }, horizon: { value: new THREE.Color(0x3b2c4a) } },
+      uniforms: { top: { value: new THREE.Color(0x3d7fcf) }, mid: { value: new THREE.Color(0x8fc1ee) }, horizon: { value: new THREE.Color(0xe3eef8) } },
       vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 c = mix(mid, top, smoothstep(0.05, 0.6, h)); c = mix(horizon, c, smoothstep(-0.02, 0.12, h)); gl_FragColor = vec4(c, 1.0); }',
     }));
     this.scene.add(sky);
-    const n = 900, pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const u = Math.random() * Math.PI * 2, v = 0.08 + Math.random() * 0.9;
-      pos.set([Math.cos(u) * Math.sqrt(1 - v * v) * 2200, v * 2200, Math.sin(u) * Math.sqrt(1 - v * v) * 2200], i * 3);
-    }
-    const stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)),
-      new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8 }));
-    this.scene.add(stars);
 
-    this.scene.add(new THREE.HemisphereLight(0x9fb8ff, 0x20202a, 0.9));
-    const sun = new THREE.DirectionalLight(0xffd9b0, 1.7);
+    this.scene.add(new THREE.HemisphereLight(0xdcecff, 0x4a4a40, 1.1));
+    const sun = new THREE.DirectionalLight(0xfff1dc, 1.9);
     sun.position.set(-90, 230, 45);  // haut : l'ombre du terminal ne couvre pas la sûreté
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
     Object.assign(sun.shadow.camera, { left: -200, right: 200, top: 120, bottom: -120, near: 10, far: 600 });
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
-    this.scene.add(new THREE.AmbientLight(0x404a66, 0.5));
+    this.scene.add(new THREE.AmbientLight(0x8a94a8, 0.55));
   }
 
   buildGround() {
@@ -374,14 +366,10 @@ export class World {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color, roughness: 0.95, ...opts }));
       m.position.set(x, y, z); m.receiveShadow = true; this.scene.add(m); return m;
     };
-    plane(3000, 3000, 0x13201a, 0, 0, -0.02);
-    plane(370, 78, 0x2a2f38, 0, 35, 0.0);              // aire de trafic
-    plane(370, 72, 0x252930, 0, -52, 0.0);             // côté ville
-    plane(370, 11, 0x1a1d22, 0, RUNWAY_Z, 0.02);       // piste
-    plane(370, 5.5, 0x22262d, 0, TAXI_Z, 0.02);        // voie de circulation
+    // Sol uni gris béton (légèrement bleuté, assorti au ciel et à l'interface claire).
+    const GROUND = 0x8e97a4;
+    plane(3000, 3000, GROUND, 0, 0, -0.02);
     plane(370, 0.25, 0xffc400, 0, TAXI_Z, 0.04, { emissive: 0x664e00 });
-    plane(370, 3.6, 0x363c47, 0, ROAD_Z, 0.025);       // route de service
-    plane(6, 8, 0x3a4150, -50, -18, 0.03);             // passerelle sûreté -> terminal
 
     // Marquages de piste.
     const white = new THREE.MeshBasicMaterial({ color: 0xdfe6f0 });
@@ -651,7 +639,7 @@ export class World {
       g.add(core);
       const shell = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(4.2 * k, 1)), new THREE.LineBasicMaterial({ color: info.color, transparent: true, opacity: 0.35 }));
       g.add(shell);
-      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: info.color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: info.color, transparent: true, opacity: 0.5, depthWrite: false }));
       halo.scale.setScalar(16 * k); g.add(halo);
       const tasks = (this.cfg.tasks || []).filter((t) => t.node === name).map((t) => t.id).join(' ');
       const port = this.cfg.ports[name];
@@ -802,12 +790,12 @@ export class World {
     if (!p) {
       if (this.particles.length > 400) return;
       const mesh = new THREE.Mesh(this.particleGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, transparent: true, opacity: 0.7, depthWrite: false }));
       glow.scale.setScalar(4); mesh.add(glow);
       this.scene.add(mesh);
       p = { mesh, glow }; this.particles.push(p);
     }
-    const color = MSG_COLORS[type] ?? 0xffffff;
+    const color = MSG_COLORS[type] ?? 0x1d3557;
     p.mesh.material.color.set(color); p.glow.material.color.set(color);
     p.curve = this.arc(src, dst, (Math.random() - 0.5) * 5);
     p.t = 0; p.dur = Math.max(0.15, durMs / 1000); p.dst = dst; p.type = type; p.active = true;

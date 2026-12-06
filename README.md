@@ -27,13 +27,20 @@ pip install -r requirements.txt
 
 ## 2. Lancer le système
 
-Il faut **deux terminaux** : un pour les 4 nœuds, un pour injecter les événements.
+Il faut **deux terminaux** : un pour les 4 nœuds, un pour injecter les événements (et un
+troisième pour la [vue 3D](#vue-3d-démo)).
+
+> **Activer l'environnement virtuel dans chaque terminal** (`source .venv/bin/activate`,
+> l'invite commence alors par `(.venv)`). Sinon `run_all.sh` utilise le Python du
+> système, le nœud `ai` s'arrête sur `No module named 'numpy'` et le lancement échoue
+> avec `nœuds absents`.
 
 ### Sous Linux / WSL (démo et mesures)
 
 Terminal 1 :
 
 ```console
+$ source .venv/bin/activate
 $ ./run_all.sh
 nœuds prêts
 4 nœuds prêts (ports 5001-5004). Ctrl+C pour arrêter.
@@ -42,6 +49,11 @@ Sorties console : logs/<nœud>.out ; journaux : logs/<nœud>.csv
 
 `run_all.sh` vide `logs/*.csv` à chaque lancement (`./run_all.sh --keep-logs` pour les
 garder). **Ctrl+C** arrête les 4 nœuds.
+
+| Variable | Effet |
+| --- | --- |
+| `PYTHON=.venv/bin/python ./run_all.sh` | Choisit l'interpréteur sans activer l'environnement virtuel |
+| `SA_DISPATCH_MODE=AI ./run_all.sh` | T4 trie les décisions par risque IA décroissant (`SmartDispatcher`, mode `AI`). Par défaut : `FIXED`, priorité fixe par type de message |
 
 ### Sous Windows (développement)
 
@@ -201,15 +213,19 @@ les nœuds font réellement. Détails : [viz/README.md](viz/README.md).
 ```console
 $ python3 -m pytest tests -v
 ...
-89 passed
+132 passed
 ```
 
 | Fichiers | Ce qui est vérifié |
 | --- | --- |
 | `test_protocol_net.py` | Protocole, découpage TCP, reconnexion |
 | `test_ai_*.py` | Modèle, politique, nœuds IA et Décision |
-| `test_rt.py` | Tâches périodiques et sporadiques, moniteurs, table des tâches |
+| `test_rt.py`, `test_rt_priority.py` | Tâches périodiques et sporadiques, moniteurs, table des tâches, priorités |
 | `test_rt_wiring.py` | Branchement de T1 à T5 dans les nœuds |
+| `test_gate_manager.py`, `test_bus_pool.py`, `test_event_buffer.py` | Portes, pool de bus et tampon borné (P4) |
+| `test_sched_*.py`, `test_aperiodic.py` | Analyse d'ordonnançabilité, simulateur, Gantt, serveurs apériodiques (P5) |
+| `test_smart_dispatcher.py`, `test_p5_priority_inversion.py` | `SmartDispatcher` FIXED / AI, inversion de priorité (P5) |
+| `test_viz_server.py` | Serveur de la vue 3D |
 | `test_e2e_tu701.py` | Scénario complet sur les 4 nœuds et exécution réelle des 5 tâches |
 
 `test_e2e_tu701.py` lance lui-même les 4 nœuds et rejoue `tu701` : **à relancer après
@@ -274,7 +290,7 @@ Deux identifiants suivent chaque message :
 | Portes dans `flight` | `GateManager`, réserve la porte libre la plus proche | Intégré (P4) |
 | Bus dans `passenger` | `BusPool`, réservation tout ou rien ; marche si indisponible | Intégré (P4) |
 | Tampons des nœuds et des tâches | `EventBuffer` borné | Intégré (P4) |
-| T4 dans `decision` | Exécution FIFO mesurée, un seul thread | `SmartDispatcher` (P5) reste à brancher |
+| T4 dans `decision` | `SmartDispatcher`, deux workers, mode `FIXED` ou `AI` (`SA_DISPATCH_MODE`) | Intégré (P5) |
 
 Pour remplacer un mock : modifier le handler du nœud, ou en enregistrer un nouveau
 dans `setup()`.
@@ -307,7 +323,8 @@ correspondant : il reste toujours démontrable.
 | Symptôme | Cause et solution |
 | --- | --- |
 | `ÉCHEC (nœud lancé ?)` dans l'injecteur | Les nœuds ne tournent pas : lancer `run_all` dans un autre terminal |
-| `nœuds absents` / `Un nœud n'a pas démarré` | Lire `logs/<nœud>.err` (port déjà utilisé, erreur Python) |
+| `nœuds absents` / `Un nœud n'a pas démarré` | Lire `logs/<nœud>.out` (Linux) ou `logs/<nœud>.err` (Windows) : port déjà utilisé, erreur Python |
+| `logs/ai.out` : `No module named 'numpy'` | Environnement virtuel non activé : `source .venv/bin/activate`, ou `PYTHON=.venv/bin/python ./run_all.sh` |
 | Port 5001 à 5004 déjà utilisé | Un ancien nœud tourne encore : `pkill -f nodes.` (Linux) ou fermer ses fenêtres (Windows) |
 | `rt.report` : *Aucune mesure* | Les mesures sont écrites à l'arrêt : faire Ctrl+C dans `run_all.sh`. Sous Windows, `run_all.ps1` force l'arrêt et ne les écrit pas |
 | `test_e2e_tu701` `SKIPPED` | Des nœuds tournent déjà : arrêter `run_all` |

@@ -7,6 +7,13 @@ import { World, MSG_COLORS, LEVEL_COLORS, NODE_INFO } from './scene.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const css = (c) => '#' + c.toString(16).padStart(6, '0');
+// Variante foncée d'une couleur, pour du texte lisible sur fond clair (mode jour).
+const ink = (c) => {
+  const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const k = lum > 0.42 ? 0.42 / lum : 1;
+  return `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`;
+};
 const MSG_RE = /^(\w+) (\w+)->(\w+) id=(\w+)/;
 const MSG_NAMES = {
   FLIGHT_DELAY: 'retard de vol', GATE_UNAVAILABLE: 'porte indisponible', QUEUE_UPDATE: 'file de sûreté',
@@ -320,7 +327,7 @@ function feed(d, corr) {
 
 function ticker(type, src, dst, corr) {
   const li = document.createElement('li');
-  li.innerHTML = `<b style="color:${css(MSG_COLORS[type] ?? 0xffffff)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)} <span style="opacity:.6">${esc(corr)}</span>`;
+  li.innerHTML = `<b style="color:${ink(MSG_COLORS[type] ?? 0x1d3557)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)} <span style="opacity:.6">${esc(corr)}</span>`;
   const ul = $('#ticker');
   ul.prepend(li);
   while (ul.children.length > 5) ul.lastChild.remove();
@@ -593,7 +600,7 @@ function caption(c) {
 }
 
 function filmMsg(type, src, dst) {
-  $('#film-msg').innerHTML = `<b style="color:${css(MSG_COLORS[type] ?? 0xffffff)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)}`;
+  $('#film-msg').innerHTML = `<b style="color:${ink(MSG_COLORS[type] ?? 0x1d3557)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)}`;
 }
 
 function showEnd() {
