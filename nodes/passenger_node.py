@@ -64,21 +64,25 @@ class PassengerNode(BaseNode):
     def on_pax_action(self, msg: Message) -> None:
         p = msg.payload
         dist = config.gate_distance(p["gate"], p.get("connection_gate", "G03"))
+        buses = 0
         if "bus" in p["actions"]:
-            buses = min(config.N_BUSES, math.ceil(p["group_size"] / BUS_CAPACITY))
-            if buses:
-                eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement
-            else:
-                # Aucun bus disponible : l'action réellement exécutée est la marche.
-                eta = dist / config.WALK_SPEED_M_PER_MIN
+            requested = math.ceil(p["group_size"] / BUS_CAPACITY)
+            # Tout ou rien, sans attendre (D = 100 ms) : sinon les passagers marchent.
+            if requested and self.bus_pool.reserve(requested, timeout=0):
+                buses = requested
+        if buses:
+            eta = dist / config.BUS_SPEED_M_PER_MIN + 2  # + embarquement dans le bus
+            # Les bus reviennent au dépôt à la fin du trajet simulé.
+            trip = threading.Timer(eta / config.SIM_MINUTES_PER_REAL_SECOND,
+                                   self.bus_pool.release, args=(buses,))
+            trip.daemon = True
+            trip.start()
         else:
-            buses = 0
             eta = dist / config.WALK_SPEED_M_PER_MIN
         actions = list(p["actions"])
         if buses == 0 and "bus" in actions:
-            actions.remove("bus")
-            if "walk" not in actions:
-                actions.append("walk")
+            # L'action réellement exécutée est la marche.
+            actions[actions.index("bus")] = "walk"
         self.reply(msg, T.PAX_DONE, "decision",
                    {"flight": p["flight"], "buses": buses,
                     "eta_min": round(eta, 1), "actions": actions})

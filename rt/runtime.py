@@ -8,6 +8,7 @@ de la table officielle, collecte un ``JobRecord`` par job et écrit, à l'arrêt
 
 from __future__ import annotations
 
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -54,6 +55,12 @@ class NodeRuntime:
         self._tasks: list[PeriodicTask | SporadicTask] = []
         self._started = False
         self._inline_jobs: dict[str, int] = {}
+        self._prioritized: set[tuple[str, int]] = set()  # (tâche, thread) déjà réglés
+
+    @property
+    def started(self) -> bool:
+        """True une fois les tâches démarrées par :meth:`start`."""
+        return self._started
 
     def _spec(self, task_id: str) -> TaskSpec:
         return get_task(task_id, self._specs)
@@ -99,7 +106,10 @@ class NodeRuntime:
         Aucun intervalle minimal n'est imposé : un même ``RISK_REQUEST`` produit
         plusieurs ``RISK_RESULT`` à traiter à la suite.
         """
-        if task_id not in self._inline_jobs:
+        # La priorité est un réglage du thread : à appliquer dans chaque thread exécutant.
+        key = (task_id, threading.get_ident())
+        if key not in self._prioritized:
+            self._prioritized.add(key)
             apply_task_priority(task_id)
         spec = self._spec(task_id)
         now = time.perf_counter_ns()

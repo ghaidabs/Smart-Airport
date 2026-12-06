@@ -21,7 +21,7 @@ const MSG_NAMES = {
   GATE_ASSIGNED: 'porte attribuée', PAX_ACTION: 'action passagers', PAX_DONE: 'passagers pris en charge',
   SECURITY_ALERT: 'alerte sûreté', DECISION: 'décision diffusée',
 };
-const ACTION_NAMES = { reserve_gate: 'porte réservée', bus: 'bus', fast_track: 'coupe-file', notify: 'notification', re_predict: 'nouvelle prédiction', open_security_lane: 'ouverture d\'un poste', no_gate: 'aucune porte libre' };
+const ACTION_NAMES = { reserve_gate: 'porte réservée', bus: 'bus', fast_track: 'coupe-file', notify: 'notification', re_predict: 'nouvelle prédiction', open_security_lane: 'ouverture d\'un poste', no_gate: 'aucune porte libre', walk: 'à pied' };
 const VISUAL = new Set(['SEND', 'DECISION', 'GATE_DOWN', 'GATE_RESERVED', 'QUEUE_STATE', 'FLIGHT_STATE', 'SEND_FAIL', 'DROP']);
 
 const cfg = await (await fetch('/api/config')).json();

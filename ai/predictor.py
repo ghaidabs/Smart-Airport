@@ -189,7 +189,7 @@ def _demo(p: RiskPredictor) -> None:
     for name, res in zip(DEMO_FLIGHTS, results):
         print(f"  {name}: risque = {res['risk']:.2f}")
     after = dict(DEMO_FLIGHTS["TU701"], gate_distance_m=150, security_wait_min=2)
-    print(f"  TU701 après G15 (150 m) + coupe-file (2 min) : risque = {p.predict(after)['risk']:.2f}")
+    print(f"  TU701 à 150 m + coupe-file (2 min) : risque = {p.predict(after)['risk']:.2f}")
 
 
 def main() -> None:

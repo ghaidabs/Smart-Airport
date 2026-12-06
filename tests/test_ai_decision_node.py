@@ -91,3 +91,33 @@ def test_final_decision_after_passenger_done_carries_policy_actions(node):
     (_, payload), = node.broadcasts
     assert payload["level"] == "CRITIQUE" and payload["buses"] == 2
     assert payload["actions"] == ["reserve_gate", "bus", "fast_track", "notify"]
+
+def _serve(node, gate="G15", corr=CORR):
+    """Chaîne complète RISK_RESULT -> GATE_ASSIGNED -> PAX_DONE pour TU701."""
+    risk = risk_msg()
+    risk.corr_id = corr
+    node.on_risk(risk)
+    assigned = gate_msg(gate)
+    assigned.corr_id = corr
+    node.on_gate_assigned(assigned)
+    node.on_pax_done(Message(type=T.PAX_DONE, source="passenger", dest="decision", corr_id=corr,
+                             payload={"flight": "TU701", "buses": 2, "eta_min": 4.3,
+                                      "actions": ["reserve_gate", "bus", "fast_track", "notify"]}))
+
+
+def test_repredicted_flight_on_same_gate_is_not_dispatched_again(node):
+    _serve(node)
+    sent = len(node.replies)
+    node.on_risk(risk_msg(risk=0.99))            # nouvelle prédiction, même chaîne
+    node.on_gate_assigned(gate_msg("G15"))       # le nœud Vols garde la porte
+    assert [t for t, _, _ in node.replies[sent:]] == [T.GATE_REQUEST]  # pas de PAX_ACTION
+    _, payload = node.broadcasts[-1]
+    assert payload["gate"] == "G15" and payload["buses"] == 2 and payload["risk"] == 0.99
+    assert not node.pending
+
+
+def test_flight_that_lost_its_gate_is_dispatched_again(node):
+    _serve(node, gate="G12")
+    node.on_risk(risk_msg())
+    node.on_gate_assigned(gate_msg("G15"))       # G12 tombée : nouvelle porte
+    assert node.replies[-1][0] == T.PAX_ACTION and node.replies[-1][2]["gate"] == "G15"

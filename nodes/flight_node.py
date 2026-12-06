@@ -89,7 +89,10 @@ class FlightNode(BaseNode):
                     self.table.assign_gate(name, gate,
                                            config.gate_distance(gate, near_gate))
         self.log.log("GATE_RESERVED", msg.corr_id, {"flight": name, "gate": gate})
-        self.reply(msg, T.GATE_ASSIGNED, "decision", {"flight": name, "gate": gate})
+        reply = {"flight": name, "gate": gate}
+        if "deadline_ns" in msg.payload:  # le dispatcher de Décision ordonne par deadline
+            reply["deadline_ns"] = msg.payload["deadline_ns"]
+        self.reply(msg, T.GATE_ASSIGNED, "decision", reply)
 
     # --- Vers l'IA (thread T1) -----------------------------------------
 
