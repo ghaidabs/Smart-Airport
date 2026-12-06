@@ -108,6 +108,31 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   font: 11px "Consolas", monospace; color: var(--muted); white-space: pre-wrap;
 }
 #inject-out:empty { display: none; }
+/* --- Scénario : description et chronologie des événements ------------- */
+#scn { background: var(--tint); border-radius: 8px; padding: 9px 10px; }
+#scn .top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+#scn .name { font-weight: 700; font-size: 13px; }
+#scn .state { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
+#scn .state.preview { background: var(--tint2); color: var(--muted); }
+#scn .state.running { background: rgba(10, 111, 184, 0.14); color: var(--accent); }
+#scn .state.done { background: rgba(11, 138, 95, 0.12); color: var(--ok); }
+#scn .desc { color: var(--muted); font-size: 12px; margin: 4px 0 8px; line-height: 1.4; }
+#scn .hint { color: var(--muted); font-size: 11px; font-style: italic; margin-top: 6px; }
+#scn ol { list-style: none; margin: 0; padding: 0; position: relative; }
+#scn ol::before { content: ""; position: absolute; left: 41px; top: 6px; bottom: 6px; width: 2px; background: var(--tint2); }
+#scn li { display: grid; grid-template-columns: 36px 12px 1fr; gap: 0 6px; padding: 4px 0; }
+#scn li .at { font: 600 12px "Consolas", monospace; color: var(--accent); padding-top: 1px; }
+#scn li .dot { width: 10px; height: 10px; margin-top: 3px; border-radius: 50%; background: #fff; border: 2px solid var(--none); position: relative; z-index: 1; }
+#scn li.sent .dot { background: var(--accent); border-color: var(--accent); }
+#scn li.decided .dot { background: var(--ok); border-color: var(--ok); }
+#scn li.current .dot { box-shadow: 0 0 0 4px rgba(10, 111, 184, 0.22); }
+#scn li.pending { opacity: 0.6; }
+#scn li .what { font-weight: 600; font-size: 12px; }
+#scn li .what small { font-weight: 400; color: var(--muted); }
+#scn li .sub { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+#scn li .sub .level { font-size: 9px; padding: 1px 5px; }
+#scn li .exp { font-size: 11px; color: var(--muted); font-style: italic; margin-top: 2px; }
+
 .slider { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 .slider input { flex: 1; width: auto; padding: 0; }
 
@@ -154,8 +179,6 @@ ul.feed .what { font-weight: 600; }
 ul.feed .lat { font: 11px "Consolas", monospace; }
 ul.feed .acts { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 ul.feed .acts span { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--tint2); color: var(--text); }
-ul.feed .corr { color: var(--muted); font-size: 10px; margin-top: 3px; font-family: "Consolas", monospace; }
-.lat.good { color: var(--ok); } .lat.mid { color: var(--watch); } .lat.slow { color: var(--crit); }
 @keyframes slidein { from { opacity: 0; transform: translateX(14px); } }
 
 /* --- Bas -------------------------------------------------------------- */
@@ -195,6 +218,7 @@ button.filmbtn {
   background: linear-gradient(90deg, rgba(10, 111, 184, 0.16), rgba(140, 70, 210, 0.16));
   border-color: var(--accent);
 }
+button.resetbtn { width: 100%; margin-bottom: 10px; }
 #film.hidden { display: none; }
 #film .bar { position: fixed; left: 0; right: 0; height: 8vh; background: #f4f7fb; box-shadow: 0 0 18px rgba(20, 40, 80, 0.18); animation: barin 0.9s ease-out; }
 #film .bar.top { top: 0; }

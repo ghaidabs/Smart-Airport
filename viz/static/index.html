@@ -31,7 +31,7 @@
     <div class="stats">
       <div><span id="st-msg">0</span><label>messages</label></div>
       <div><span id="st-dec">0</span><label>décisions</label></div>
-      <div><span id="st-lat">—</span><label>dernière latence</label></div>
+      <div title="Temps entre l'envoi d'un événement par l'injecteur et la dernière décision reçue (de bout en bout, mesuré dans les journaux)."><span id="st-lat">—</span><label>latence dernière décision</label></div>
       <div><span id="st-err" class="ok">0</span><label>pertes / échecs</label></div>
     </div>
     <div id="mode" class="mode live">EN DIRECT</div>
@@ -39,6 +39,7 @@
 
   <aside id="left" class="panel side">
     <button id="film-btn" class="filmbtn">🎬 Film du scénario TU701</button>
+    <button id="reset-btn" class="resetbtn" title="Relance les 4 nœuds : vols, portes, bus et file reviennent à l'état initial, journaux vidés.">↺ Réinitialiser l'aéroport</button>
     <h2>Injecter un événement</h2>
     <div class="btnrow">
       <button data-cmd="tu701" class="primary">Scénario TU701</button>
@@ -64,6 +65,9 @@
       <button>Envoyer</button>
     </form>
     <pre id="inject-out"></pre>
+
+    <h2>Scénario</h2>
+    <div id="scn"></div>
 
     <h2>Vues</h2>
     <div class="btnrow views">

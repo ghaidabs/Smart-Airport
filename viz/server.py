@@ -15,7 +15,9 @@ Points d'accès :
 - ``GET /api/events?epoch=E&cursor=N`` : lignes de journal nouvelles depuis ``N`` ;
   ``epoch`` change quand les journaux sont vidés (relance de ``run_all``) ;
 - ``GET /api/status`` : nœuds à l'écoute ;
-- ``POST /api/inject`` : ``{"command": "delay", "args": ["TU701", 25]}``.
+- ``POST /api/inject`` : ``{"command": "delay", "args": ["TU701", 25]}`` ;
+- ``POST /api/reset`` : demande à ``run_all.sh`` de relancer les 4 nœuds à l'état initial
+  (signal USR1, Linux/WSL ; journaux vidés, la page repart de zéro).
 
 N'écoute que sur 127.0.0.1 : l'injecteur n'est pas exposé au réseau.
 """
@@ -26,6 +28,8 @@ import argparse
 import csv
 import io
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
@@ -140,7 +144,34 @@ def config_payload() -> dict:
         "security_rate": config.SECURITY_RATE_PAX_PER_MIN,
         "sim_minutes_per_second": config.SIM_MINUTES_PER_REAL_SECOND,
         "tasks": tasks,
+        "scenarios": scenarios_payload(),
     }
+
+
+def scenarios_payload() -> list[dict]:
+    """Scénarios nommés, tels que l'injecteur les enverra (``load`` déjà appliqué).
+
+    La page les affiche avant le lancement (description et chronologie), puis suit
+    chaque événement dans les journaux. ``expect`` (facultatif) décrit le résultat attendu.
+    """
+    from scenarios.inject import NAMED_SCENARIOS, Event, apply_load
+
+    out = []
+    for name in NAMED_SCENARIOS:
+        try:
+            data = json.loads((config.SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        raw = data.get("events", [])
+        base = [Event(e.get("at"), e["cmd"], e.get("args", [])) for e in raw]
+        expect = {id(ev): e.get("expect") for ev, e in zip(base, raw)}
+        load = int(data.get("load", 1))
+        events = [{"at": ev.at, "cmd": ev.cmd, "args": ev.args,
+                   "synthetic": id(ev) not in expect, "expect": expect.get(id(ev))}
+                  for ev in apply_load(base, load)]
+        out.append({"name": name, "description": data.get("description", ""),
+                    "load": load, "events": events})
+    return out
 
 
 def run_inject(command: str, args: list) -> dict:
@@ -152,15 +183,35 @@ def run_inject(command: str, args: list) -> dict:
     if any(not a or not a.replace("-", "").isalnum() for a in clean):
         return {"ok": False, "output": "argument invalide"}
     # Lancé en arrière-plan : un scénario dure quelques secondes (heure simulée).
+    # ``ns`` (même horloge que les journaux) permet à la page de reconnaître ce passage.
+    ns = time.time_ns()
     proc = subprocess.Popen([sys.executable, "-m", "scenarios.inject", command, *clean],
                             cwd=config.ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     try:
         out, _ = proc.communicate(timeout=1.0)
-        return {"ok": proc.returncode == 0, "output": out.strip()}
+        return {"ok": proc.returncode == 0, "output": out.strip(), "ns": ns}
     except subprocess.TimeoutExpired:
         threading.Thread(target=proc.communicate, daemon=True).start()
-        return {"ok": True, "output": f"{command} : scénario en cours..."}
+        return {"ok": True, "output": f"{command} : scénario en cours...", "ns": ns}
+
+
+def request_reset(log_dir: Path) -> dict:
+    """Envoie USR1 à ``run_all.sh`` (PID dans ``logs/run_all.pid``) : nœuds relancés à neuf."""
+    if not hasattr(signal, "SIGUSR1"):
+        return {"ok": False, "output": "Sous Windows : arrêter run_all.ps1 (Ctrl+C) et le relancer."}
+    try:
+        pid = int((log_dir / "run_all.pid").read_text().strip())
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return {"ok": False, "output": "run_all.sh n'est pas lancé (ou ancienne version) : le relancer."}
+    if b"run_all" not in cmdline:  # PID périmé, réutilisé par un autre processus
+        return {"ok": False, "output": "run_all.sh n'est pas lancé : le relancer."}
+    try:
+        os.kill(pid, signal.SIGUSR1)
+    except OSError as exc:
+        return {"ok": False, "output": f"signal refusé : {exc}"}
+    return {"ok": True, "output": "Réinitialisation : relance des 4 nœuds..."}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -203,6 +254,8 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self) -> None:
+        if urlparse(self.path).path == "/api/reset":
+            return self._json(request_reset(self.follower.log_dir))
         if urlparse(self.path).path != "/api/inject":
             return self._json({"error": "inconnu"}, HTTPStatus.NOT_FOUND)
         try:

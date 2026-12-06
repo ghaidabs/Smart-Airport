@@ -3,8 +3,11 @@
   "description": "Scénario de référence : TU701 +20 min, G12 indisponible, file de sécurité à 120 personnes.",
   "load": 1,
   "events": [
-    {"at": "10:05", "cmd": "delay", "args": ["TU701", 20]},
-    {"at": "10:06", "cmd": "gate_down", "args": ["G12"]},
-    {"at": "10:07", "cmd": "queue", "args": [120]}
+    {"at": "10:05", "cmd": "delay", "args": ["TU701", 20],
+     "expect": "TU701 SURVEILLE (0,66) ; TU703 et TU702 AUCUNE"},
+    {"at": "10:06", "cmd": "gate_down", "args": ["G12"],
+     "expect": "TU701 perd sa porte et reste SURVEILLE ; les autres vols ne changent pas"},
+    {"at": "10:07", "cmd": "queue", "args": [120],
+     "expect": "Alerte sûreté : un poste de plus. TU701 CRITIQUE (0,97) : porte G15, 2 bus, coupe-file, notification ; TU703 SURVEILLE"}
   ]
 }

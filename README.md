@@ -50,6 +50,12 @@ Sorties console : logs/<nœud>.out ; journaux : logs/<nœud>.csv
 `run_all.sh` vide `logs/*.csv` à chaque lancement (`./run_all.sh --keep-logs` pour les
 garder). **Ctrl+C** arrête les 4 nœuds.
 
+**Revenir à l'état initial** (vols sans retard, toutes les portes en service, file vide) :
+bouton **↺ Réinitialiser l'aéroport** de la [vue 3D](#vue-3d-démo), ou
+`kill -USR1 $(cat logs/run_all.pid)`. `run_all.sh` relance alors les 4 nœuds et vide les
+journaux ; la page repart de zéro toute seule. Sous Windows (`run_all.ps1`) : Ctrl+C puis
+relancer.
+
 | Variable | Effet |
 | --- | --- |
 | `PYTHON=.venv/bin/python ./run_all.sh` | Choisit l'interpréteur sans activer l'environnement virtuel |
@@ -118,14 +124,16 @@ $ python3 -m scenarios.inject queue 80        # sous le seuil de 100 : pas d'ale
 $ python3 -m scenarios.inject delay TU799 30  # vol inconnu : créé comme vol synthétique
 ```
 
-Format d'un fichier de scénario (`scenarios/tu701.json`) :
+Format d'un fichier de scénario (`scenarios/tu701.json`). `description` et `expect`
+(résultat attendu, facultatif) sont affichés dans le panneau Scénario de la vue 3D :
 
 ```json
 {
   "name": "tu701",
+  "description": "Scénario de référence : TU701 +20 min, G12 indisponible, file à 120.",
   "load": 1,
   "events": [
-    {"at": "10:05", "cmd": "delay", "args": ["TU701", 20]},
+    {"at": "10:05", "cmd": "delay", "args": ["TU701", 20], "expect": "TU701 SURVEILLE (0,66)"},
     {"at": "10:06", "cmd": "gate_down", "args": ["G12"]},
     {"at": "10:07", "cmd": "queue", "args": [120]}
   ]
@@ -193,6 +201,9 @@ Valeurs du modèle `risk-v1` :
 Comme dans le guide, TU701 devient critique une fois les trois perturbations connues de
 l'IA. Les risques du guide (0,87 / 0,65 / 0,20) sont indicatifs : les niveaux de décision
 sont les mêmes, les valeurs viennent du modèle entraîné.
+
+Dans la vue 3D, le panneau **Scénario** montre la même chose en direct : la description
+et la chronologie avant le lancement, puis l'effet de chaque événement.
 
 ### Vue 3D (démo)
 

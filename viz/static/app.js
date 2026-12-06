@@ -38,6 +38,7 @@ function resetState() {
   S = {
     flights: {}, gates: {}, decisions: 0, messages: 0, errors: 0, lastLat: null,
     queueLen: 0, wait: null, lanes: 1, simStart: null, taskCount: {}, feed: [],
+    run: null,  // passage de scénario suivi dans le panneau « Scénario »
   };
   for (const [name, f] of Object.entries(cfg.flights)) S.flights[name] = { name, delay: 0, gate: f.gate, risk: null, level: null, n_connecting: f.n_connecting, connection_gate: f.connection_gate || 'G03' };
   for (const g of cfg.gates) S.gates[g] = Object.values(S.flights).find((f) => f.gate === g)?.name ?? null;
@@ -67,12 +68,13 @@ function play(r) {
         const at = replaying ? performance.now() : performance.now() - (Date.now() - r.ts / 1e6);
         if (S.lastInj == null || at - S.lastInj > 30000) S.simStart = at;
         S.lastInj = at;
+        scnSent(r, type);
       }
       if (src === 'ai' && type === 'RISK_RESULT') task('T3');
       if (src === 'decision' && type !== 'DECISION') task('T4');
       if (type === 'SECURITY_ALERT') task('T5');
       flashChip(src);
-      ticker(type, src, dst, r.corr);
+      ticker(type, src, dst);
       break;
     }
     case 'SEND_FAIL': case 'DROP': {
@@ -90,6 +92,7 @@ function play(r) {
       const p = world.ensurePlane(d.flight, f.gate);
       p.setInfo({ delay: f.delay });
       p.setGate(f.gate);
+      scnArgs(r.corr, [d.flight, d.delay_min]);
       break;
     }
     case 'GATE_DOWN': {
@@ -102,6 +105,7 @@ function play(r) {
         f.gate = null; f.lostGate = d.gate; flash(f);
         world.ensurePlane(d.flight).setGate(null);
       }
+      scnArgs(r.corr, [d.gate], d.flight ? `${d.flight} perd sa porte` : null);
       toast(`Porte ${d.gate} indisponible${d.flight ? ` — ${d.flight} doit être réaffecté` : ''}`, 'info');
       break;
     }
@@ -118,12 +122,17 @@ function play(r) {
     case 'QUEUE_STATE': {
       const d = parse(r.detail);
       if (d.queue_len == null) break;
+      scnArgs(r.corr, [d.queue_len]);
       S.queueLen = d.queue_len; S.wait = d.wait_min;
       world.setQueue(d.queue_len, d.wait_min);
       task('T2');
       break;
     }
-    case 'T1_DETECT': task('T1'); world.pulseNode('flight', 0.8); break;
+    case 'T1_DETECT': {
+      task('T1'); world.pulseNode('flight', 0.8);
+      for (const c of parse(r.detail).merged_corr_ids ?? []) { const row = S.run?.byCorr[c]; if (row) row.merged = r.corr; }
+      break;
+    }
     case 'DECISION': if (r.node === 'decision') decision(parse(r.detail), r); break;
     case 'HANDLER_ERROR': toast(`Erreur dans le nœud ${r.node}`); S.errors++; break;
     case 'PROTOCOL_ERROR': toast(`Trame invalide reçue par ${r.node}`); S.errors++; break;
@@ -153,8 +162,140 @@ function decision(d, r) {
     world.refreshQueueLabel();
     toast(`Alerte sûreté : file à ${d.queue_len ?? '?'} pers. — ouverture d'un poste`);
   }
-  feed(d, r.corr);
+  feed(d);
+  scnDecision(r.corr, d);
 }
+
+// --- Scénario : description, chronologie et suivi de chaque événement ----------
+// Avant le lancement, le panneau montre ce que le scénario va injecter et quand ; pendant
+// et après, chaque événement passe de « à venir » à « envoyé », puis aux décisions qu'il a
+// provoquées (lues dans les journaux, par corr_id). Un passage lancé depuis un terminal
+// est suivi aussi : il prend le nom du scénario dès que tous ses événements concordent.
+const SCENARIOS = Object.fromEntries((cfg.scenarios ?? []).map((s) => [s.name, s]));
+const SCN_TITLES = { tu701: 'Scénario TU701', demo_final: 'Démo finale', overload_x2: 'Surcharge ×2' };
+const CMD_OF = { FLIGHT_DELAY: 'delay', GATE_UNAVAILABLE: 'gate_down', QUEUE_UPDATE: 'queue' };
+const CMD_DEST = { delay: 'Vols', gate_down: 'Vols', queue: 'Passagers' };
+const RUN_GAP_NS = 30e9;  // même règle que l'horloge simulée : 30 s sans injection = nouveau passage
+const launches = [];      // lancements depuis la page : {name, ns} (horloge des journaux)
+let scnHover = null;
+
+function newRun(name, launchNs, t0) { return { name, launchNs, t0, last: t0, rows: [], byCorr: {} }; }
+
+function scnSent(r, type) {
+  const cmd = CMD_OF[type]; if (!cmd) return;
+  let run = S.run;
+  const launch = launches.findLast((l) => l.ns <= r.ts && r.ts - l.ns < RUN_GAP_NS);
+  if (!run || r.ts - run.last > RUN_GAP_NS || (launch && launch.ns > run.t0)) {
+    run = S.run = newRun(launch && (!S.run || launch.ns > S.run.t0) ? launch.name : null, launch?.ns ?? null, r.ts);
+  }
+  run.last = r.ts;
+  const ev = SCENARIOS[run.name]?.events[run.rows.length];
+  const row = { cmd, args: ev?.cmd === cmd ? ev.args : null, corr: r.corr, ts: r.ts, dec: {}, nDec: 0, lat: null, merged: null, note: null };
+  run.rows.push(row); run.byCorr[r.corr] = row;
+}
+
+/** Réponse de /api/inject : le passage qui a commencé après ``ns`` vient de ce bouton. */
+function scnLaunched(name, ns) {
+  launches.push({ name, ns });
+  const run = S.run;
+  if (!run || run.last < ns) return;
+  if (run.t0 >= ns) { if (run.launchNs == null || run.launchNs < ns) Object.assign(run, { name, launchNs: ns }); }
+  else {  // les premières lignes ont été rattachées au passage précédent : on les en sépare
+    const fresh = newRun(name, ns, run.rows.find((x) => x.ts >= ns).ts);
+    fresh.rows = run.rows.filter((x) => x.ts >= ns);
+    run.rows = run.rows.filter((x) => x.ts < ns);
+    for (const x of fresh.rows) { fresh.byCorr[x.corr] = x; delete run.byCorr[x.corr]; }
+    fresh.last = run.last;
+    S.run = fresh;
+  }
+  dirty = true;
+}
+
+function scnArgs(corr, args, note = null) {
+  const row = S.run?.byCorr[corr]; if (!row) return;
+  row.args = args;
+  if (note) row.note = note;
+}
+
+function scnDecision(corr, d) {
+  const row = S.run?.byCorr[corr]; if (!row) return;
+  row.nDec++;
+  row.lat ??= d.latency_ms;
+  row.dec[d.flight ?? 'Sûreté'] = d;
+}
+
+const sameArgs = (a, b) => b != null && a.map(String).join() === b.map(String).join();
+function inferScenario(run) {
+  const hits = Object.values(SCENARIOS).filter((s) => s.events.length === run.rows.length
+    && s.events.every((e, i) => e.cmd === run.rows[i].cmd && sameArgs(e.args, run.rows[i].args)));
+  return hits.length === 1 ? hits[0].name : null;
+}
+
+function evText(cmd, args) {
+  const [a, b] = args ?? [];
+  if (cmd === 'delay') return args ? `${esc(a)} annonce <b>+${esc(b)} min</b> de retard` : 'Retard de vol';
+  if (cmd === 'gate_down') return args ? `Porte <b>${esc(a)}</b> hors service` : 'Porte hors service';
+  if (cmd === 'queue') {
+    if (!args) return 'File de sûreté';
+    const over = Number(a) > cfg.security_threshold;
+    return `File de sûreté à <b>${esc(a)}</b> pers. <small>(${over ? 'au-dessus' : 'sous le'} seuil de ${cfg.security_threshold})</small>`;
+  }
+  return esc(cmd);
+}
+
+function decText(row, run) {
+  if (row.merged) {
+    const k = run.rows.findIndex((x) => x.corr === row.merged);
+    return `traité avec l'événement ${k >= 0 ? k + 1 : esc(row.merged)} (même réveil de T1)`;
+  }
+  if (!row.nDec) return 'en attente de décision…';
+  const entries = Object.entries(row.dec);
+  const chips = entries.slice(0, 4).map(([who, d]) => `<span class="level ${esc(d.level)}">${esc(d.level)}</span> ${esc(who)}`
+    + `${d.risk != null ? ' ' + Number(d.risk).toFixed(2) : ''}${d.gate ? ' → ' + esc(d.gate) : ''}`).join(' · ');
+  const more = entries.length > 4 ? ` · +${entries.length - 4}` : '';
+  return `${row.nDec} décision(s), 1re en ${fmtLat(row.lat)}<br>${chips}${more}`;
+}
+
+function renderScn() {
+  const run = scnHover ? null : S.run;
+  let html;
+  if (!run) {
+    const scn = SCENARIOS[scnHover] ?? SCENARIOS.tu701;
+    if (!scn) {
+      html = `<div class="hint">${scnHover ? 'Événement isolé : envoyé dès le clic.' : 'Aucun scénario lancé.'}</div>`;
+    } else {
+      html = `<div class="top"><span class="name">${esc(SCN_TITLES[scn.name] ?? scn.name)}</span><span class="state preview">APERÇU</span></div>
+        <div class="desc">${esc(scn.description)}${scn.load > 1 ? ` Charge ×${scn.load} : chaque retard est dupliqué sur un vol synthétique (TU8xx), la file est rejouée.` : ''}</div>
+        <ol>${scn.events.map((e) => `<li class="pending"><span class="at">${esc(e.at ?? '')}</span><span class="dot"></span><div>
+          <div class="what">${evText(e.cmd, e.args)} <small>→ nœud ${CMD_DEST[e.cmd]}</small></div>
+          ${e.expect ? `<div class="exp">attendu : ${esc(e.expect)}</div>` : ''}</div></li>`).join('')}</ol>
+        <div class="hint">${scnHover ? 'Cliquer pour lancer' : 'Survoler un bouton de scénario pour voir son contenu'} · 1 s réelle = 1 min simulée.</div>`;
+    }
+  } else {
+    const name = run.name ?? inferScenario(run);
+    const scn = SCENARIOS[name];
+    const done = scn && run.rows.length >= scn.events.length;
+    const title = scn ? SCN_TITLES[name] ?? name : run.name ? 'Événement isolé' : 'Injection depuis le terminal';
+    const state = scn ? (done ? ['done', 'TERMINÉ'] : ['running', 'EN COURS']) : ['done', `${run.rows.length} ÉVÉNEMENT(S)`];
+    const at = (i, row) => scn?.events[i]?.at ?? hhmm(10 * 60 + 5 + (row.ts - run.t0) / 1e9 * cfg.sim_minutes_per_second);
+    const sent = run.rows.map((row, i) => {
+      const cls = [row.nDec || row.merged ? 'decided' : 'sent', !done && scn && i === run.rows.length - 1 ? 'current' : ''].join(' ');
+      const exp = scn?.events[i]?.expect;
+      return `<li class="${cls}"><span class="at">${esc(at(i, row))}</span><span class="dot"></span><div>
+        <div class="what">${evText(row.cmd, row.args)}</div>
+        <div class="sub">envoyé à +${((row.ts - run.t0) / 1e9).toFixed(2)} s → nœud ${CMD_DEST[row.cmd]}${row.note ? `<br>${esc(row.note)}` : ''}</div>
+        <div class="sub">${decText(row, run)}</div>
+        ${exp ? `<div class="exp">attendu : ${esc(exp)}</div>` : ''}</div></li>`;
+    });
+    const rest = (scn?.events.slice(run.rows.length) ?? []).map((e) => `<li class="pending"><span class="at">${esc(e.at ?? '')}</span><span class="dot"></span><div>
+      <div class="what">${evText(e.cmd, e.args)}</div><div class="sub">à venir</div></div></li>`);
+    html = `<div class="top"><span class="name">${esc(title)}</span><span class="state ${state[0]}">${state[1]}</span></div>
+      ${scn ? `<div class="desc">${esc(scn.description)}</div>` : '<div class="desc">Événements reçus par les nœuds, dans l\'ordre d\'envoi.</div>'}
+      <ol>${sent.join('')}${rest.join('')}</ol>`;
+  }
+  if (html !== lastScnHtml) $('#scn').innerHTML = lastScnHtml = html;
+}
+let lastScnHtml = '';
 
 // --- Lecture : direct, ralenti et rejeu -------------------------------------
 let epoch = 0, cursor = 0, firstLoad = true, replaying = false;
@@ -278,14 +419,13 @@ function boardRows() {
 }
 function flash(f) { if (!world.instant) f.flashUntil = performance.now() + 4000; }
 
-function latClass(ms) { return ms == null ? '' : ms < 50 ? 'good' : ms < 100 ? 'mid' : 'slow'; }
 function fmtLat(ms) { return ms == null ? '—' : `${Number(ms).toFixed(ms < 10 ? 2 : 1)} ms`; }
 
 function render() {
   world.setBoard(boardRows());
   $('#st-msg').textContent = S.messages;
   $('#st-dec').textContent = S.decisions;
-  const lat = $('#st-lat'); lat.textContent = fmtLat(S.lastLat); lat.className = 'lat ' + latClass(S.lastLat);
+  $('#st-lat').textContent = fmtLat(S.lastLat);
   const err = $('#st-err'); err.textContent = S.errors; err.className = S.errors ? 'bad' : 'ok';
 
   const rows = Object.values(S.flights).sort((a, b) => (b.risk ?? -1) - (a.risk ?? -1));
@@ -296,6 +436,8 @@ function render() {
       <td><span class="riskbar"><i style="width:${pct}%;background:${css(c)}"></i></span> <span class="num">${f.risk == null ? '—' : Number(f.risk).toFixed(2)}</span></td>
       <td><span class="level ${esc(f.level ?? 'unknown')}">${esc(f.level ?? 'en attente')}</span></td></tr>`;
   }).join('');
+
+  renderScn();
 
   const used = world.busesInUse();
   const qPct = Math.min(100, (S.queueLen / (cfg.security_threshold * 2)) * 100);
@@ -311,23 +453,23 @@ function render() {
 }
 world.onBusChange = () => (dirty = true);
 
-function feed(d, corr) {
+function feed(d) {
   const li = document.createElement('li');
   li.className = d.level ?? '';
   const acts = (d.actions ?? []).map((a) => `<span>${esc(ACTION_NAMES[a] ?? a)}</span>`);
   if (d.gate) acts.unshift(`<span>porte ${esc(d.gate)}</span>`);
   if (d.buses) acts.push(`<span>${esc(d.buses)} bus · ${esc(d.eta_min)} min</span>`);
   li.innerHTML = `<div class="head"><span class="what"><span class="level ${esc(d.level)}">${esc(d.level)}</span> ${esc(d.flight ?? 'Sûreté')}${d.risk != null ? ` · ${Number(d.risk).toFixed(2)}` : ''}</span>
-    <span class="lat ${latClass(d.latency_ms)}">${fmtLat(d.latency_ms)}</span></div>
-    ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}<div class="corr">${esc(corr)}</div>`;
+    <span class="lat">${fmtLat(d.latency_ms)}</span></div>
+    ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}`;
   const ul = $('#decisions');
   ul.prepend(li);
   while (ul.children.length > 40) ul.lastChild.remove();
 }
 
-function ticker(type, src, dst, corr) {
+function ticker(type, src, dst) {
   const li = document.createElement('li');
-  li.innerHTML = `<b style="color:${ink(MSG_COLORS[type] ?? 0x1d3557)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)} <span style="opacity:.6">${esc(corr)}</span>`;
+  li.innerHTML = `<b style="color:${ink(MSG_COLORS[type] ?? 0x1d3557)}">${esc(type)}</b> ${esc(src)} → ${esc(dst)}`;
   const ul = $('#ticker');
   ul.prepend(li);
   while (ul.children.length > 5) ul.lastChild.remove();
@@ -375,10 +517,27 @@ async function inject(command, args = []) {
   try {
     const r = await (await fetch('/api/inject', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) })).json();
     out.textContent += '\n' + r.output;
+    if (r.ns) scnLaunched(command, r.ns);
     if (!r.ok) toast(r.output.split('\n').pop());
   } catch (e) { out.textContent += `\nerreur : ${e}`; }
 }
-document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => inject(b.dataset.cmd)));
+document.querySelectorAll('[data-cmd]').forEach((b) => {
+  b.addEventListener('click', () => { scnHover = null; dirty = true; inject(b.dataset.cmd); });  // place au suivi en direct
+  // Survol : aperçu du scénario (description et chronologie) avant de le lancer.
+  b.addEventListener('mouseenter', () => { scnHover = b.dataset.cmd; dirty = true; });
+  b.addEventListener('mouseleave', () => { scnHover = null; dirty = true; });
+});
+// Réinitialisation : run_all.sh relance les 4 nœuds et vide les journaux ; la page le voit
+// au changement d'« époque » des journaux et repart de zéro (voir poll()).
+$('#reset-btn').addEventListener('click', async () => {
+  if (!confirm('Réinitialiser l\'aéroport ? Les 4 nœuds sont relancés et les journaux vidés.')) return;
+  try {
+    const r = await (await fetch('/api/reset', { method: 'POST' })).json();
+    $('#inject-out').textContent = '';
+    launches.length = 0;
+    toast(r.output, r.ok ? 'info' : '');
+  } catch (e) { toast(`Réinitialisation impossible : ${e}`); }
+});
 $('#f-delay').addEventListener('submit', (e) => { e.preventDefault(); const f = e.target; inject('delay', [f.flight.value.trim().toUpperCase(), f.min.value]); });
 $('#f-gate').addEventListener('submit', (e) => { e.preventDefault(); inject('gate_down', [e.target.gate.value]); });
 $('#f-queue').addEventListener('submit', (e) => { e.preventDefault(); inject('queue', [e.target.n.value]); });
@@ -606,7 +765,7 @@ function filmMsg(type, src, dst) {
 function showEnd() {
   $('#film-cap').classList.add('swap');
   $('#film-msg').innerHTML = '';
-  $('#film-sum').innerHTML = film.summary.map((x) => `<tr><td class="num">${esc(x.time)}</td><td><span class="level ${esc(x.level)}">${esc(x.level)}</span> ${esc(x.what)}</td><td class="num lat ${latClass(x.lat)}">${fmtLat(x.lat)}</td></tr>`).join('')
+  $('#film-sum').innerHTML = film.summary.map((x) => `<tr><td class="num">${esc(x.time)}</td><td><span class="level ${esc(x.level)}">${esc(x.level)}</span> ${esc(x.what)}</td><td class="num lat">${fmtLat(x.lat)}</td></tr>`).join('')
     || '<tr><td>Aucune décision pour TU701 dans ce passage.</td></tr>';
   $('#film-end').classList.remove('hidden');
 }

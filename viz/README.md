@@ -68,11 +68,36 @@ plan par plan, avec des mouvements de caméra continus et un sous-titre à chaqu
 **Panneaux**
 
 - haut : heure simulée, état des 4 nœuds (test des ports 5001 à 5004), compteurs,
-  dernière latence de bout en bout ;
-- gauche : injecteur, vues, ralenti, rejeu, tâches T1 à T5 (P, D, activations observées) ;
+  latence de bout en bout de la dernière décision (sans couleur : aucune deadline de bout en
+  bout n'est fixée par le guide) ;
+- gauche : injecteur, **scénario** (voir ci-dessous), vues, ralenti, rejeu, tâches T1 à T5
+  (P, D, activations observées) ;
 - droite : vols (risque et niveau), portes, bus, file de sûreté, fil des décisions avec
   leur latence ;
 - bas : légende des messages et derniers messages.
+
+## Réinitialiser
+
+Bouton **↺ Réinitialiser l'aéroport** (en haut à gauche) : `run_all.sh` relance les 4 nœuds
+(signal USR1, PID dans `logs/run_all.pid`) et vide les journaux. Vols, portes, bus et file
+reviennent à l'état initial et la page repart de zéro. Linux/WSL seulement ; sous Windows,
+arrêter `run_all.ps1` (Ctrl+C) et le relancer.
+
+## Panneau « Scénario »
+
+Il dit de quoi parle un scénario **avant** de regarder les décisions :
+
+- **Aperçu** : survoler un bouton (Scénario TU701, Démo finale, Surcharge ×2) affiche la
+  description et la chronologie des événements qui seront injectés (heure simulée,
+  événement, nœud destinataire) et, pour `tu701`, le résultat attendu de chaque étape.
+- **En cours / terminé** : chaque événement passe de « à venir » à « envoyé » (instant
+  réel), puis affiche les décisions qu'il a provoquées : niveau, risque, porte
+  et latence de la 1re décision. Un événement regroupé avec un autre par T1 l'indique.
+- Un scénario lancé **depuis un terminal** (`python3 -m scenarios.inject ...`) est suivi
+  aussi ; il prend le nom du scénario dès que tous ses événements concordent.
+
+Les données viennent de `scenarios/*.json` (champs `description` et, par événement,
+`expect` facultatif) via `/api/config`, et des journaux pour le suivi.
 
 ## Ralenti
 
